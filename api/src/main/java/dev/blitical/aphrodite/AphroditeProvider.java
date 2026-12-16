@@ -6,6 +6,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
+/// Finds the running [Aphrodite] from anywhere in your plugin.
+///
+/// - [#get()] **throws** if Aphrodite isn't running.
+/// - [#find()] returns an empty `Optional` instead.
 public final class AphroditeProvider {
 
     private static final @NotNull AtomicReference<Aphrodite> INSTANCE = new AtomicReference<>();
@@ -13,6 +17,10 @@ public final class AphroditeProvider {
     private AphroditeProvider() {
     }
 
+    /// The running Aphrodite.
+    ///
+    /// @throws IllegalStateException if Aphrodite isn't running: install the Aphrodite plugin, or start a shaded
+    ///         runtime in `onEnable`
     public static @NotNull Aphrodite get() {
         Aphrodite aphrodite = INSTANCE.get();
         if (aphrodite == null) {

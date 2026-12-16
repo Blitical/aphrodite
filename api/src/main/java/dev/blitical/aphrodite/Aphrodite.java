@@ -1,17 +1,23 @@
 package dev.blitical.aphrodite;
 
+import dev.blitical.aphrodite.reactive.Reactive;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 
-/**
- * Entry point of the Aphrodite API. Obtain it through {@link AphroditeProvider}.
- */
+/// The **main entry point** of Aphrodite.
+///
+/// - Get it with [AphroditeProvider#get()].
+/// - Everything else starts here, like the [Reactive] engine.
 public interface Aphrodite {
 
     @NotNull String version();
 
-    /**
-     * The plugin running this instance: the Aphrodite plugin when installed, or the shading plugin otherwise.
-     */
+    /// The plugin Aphrodite runs inside.
+    ///
+    /// - **Installed:** the Aphrodite plugin itself.
+    /// - **Shaded:** your plugin, the one that started the runtime.
     @NotNull Plugin host();
+
+    /// The reactive engine, where signals, effects and scopes come from.
+    @NotNull Reactive reactive();
 }
