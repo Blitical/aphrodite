@@ -10,9 +10,7 @@ import org.bukkit.Material;
 @Target(ElementType.TYPE)
 public @interface ScenarioInfo {
 
-    /**
-     * Unique kebab-case id, used by {@code /testkit <id>}.
-     */
+    /// Unique kebab-case id, used by `/testkit <id>`.
     String id();
 
     String description() default "";

@@ -14,9 +14,10 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 
-/**
- * {@code /testkit} opens the scenario menu; {@code /testkit <id>} launches a scenario directly.
- */
+/// The `/testkit` command.
+///
+/// - `/testkit` opens the scenario menu.
+/// - `/testkit <id>` launches a scenario directly.
 public final class TestKitCommand {
 
     public static final String PERMISSION = "aphrodite.testkit";

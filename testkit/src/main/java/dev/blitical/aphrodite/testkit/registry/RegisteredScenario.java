@@ -22,9 +22,9 @@ public record RegisteredScenario(@NotNull String id, @NotNull String description
         Objects.requireNonNull(scenario, "scenario");
     }
 
-    /**
-     * Runs the scenario on the player's own scheduler and reports failures to them instead of the console only.
-     */
+    /// Runs the scenario on **the player's own scheduler**.
+    ///
+    /// Failures are reported to the player, not just the console.
     public void launch(@NotNull Plugin plugin, @NotNull Player player) {
         player.getScheduler().run(plugin, task -> runReportingFailures(plugin, player), null);
     }
