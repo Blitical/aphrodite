@@ -1,0 +1,11 @@
+name: AphroditeTestKit
+version: '${version}'
+main: dev.blitical.aphrodite.testkit.AphroditeTestKitPlugin
+api-version: '${apiVersion}'
+depend:
+  - Aphrodite
+folia-supported: true
+permissions:
+  aphrodite.testkit:
+    description: Opens Aphrodite's in-game test scenarios
+    default: op

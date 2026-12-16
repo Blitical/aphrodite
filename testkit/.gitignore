@@ -1,0 +1,6 @@
+# Each contributor's own scenarios
+/src/main/java/dev/blitical/aphrodite/testkit/local/*
+!/src/main/java/dev/blitical/aphrodite/testkit/local/package-info.java
+
+# Test server: downloaded Paper, worlds, logs, configs, ops and player data
+/run/
