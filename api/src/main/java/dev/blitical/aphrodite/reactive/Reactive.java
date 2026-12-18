@@ -25,6 +25,16 @@ public interface Reactive {
     /// @throws IllegalStateException if Aphrodite is shutting down
     @NotNull Domain domain(@NotNull Entity entity);
 
+    /// A scope in the global domain that **lives as long as Aphrodite**, for state every viewer shares.
+    ///
+    /// - Signals created here can be read from any screen, and update every viewer at once.
+    /// - It closes when Aphrodite shuts down. Don't close it yourself.
+    ///
+    /// ```java
+    /// MutableSignal<List<Listing>> listings = reactive.shared().signal(List.of());
+    /// ```
+    @NotNull Scope shared();
+
     /// A new top-level [Scope] in `domain`.
     ///
     /// **You own it:** close it when you're done, or it lives until its domain retires.

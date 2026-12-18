@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.core.reactive;
 
 import dev.blitical.aphrodite.core.reactive.graph.ReactiveDomain;
+import dev.blitical.aphrodite.reactive.time.Timer;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
@@ -8,10 +9,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /// A test domain owned by its own thread, which runs queued tasks **like a region thread**.
+///
+/// Delayed tasks wait in real time, one tick being 50 ms.
 final class ThreadedDomain extends ReactiveDomain implements AutoCloseable {
 
     final @NotNull List<Throwable> errors = new CopyOnWriteArrayList<>();
@@ -31,6 +36,17 @@ final class ThreadedDomain extends ReactiveDomain implements AutoCloseable {
     @Override
     protected boolean submit(@NotNull Runnable task) {
         return running && tasks.add(task);
+    }
+
+    @Override
+    protected @Nullable Timer submitLater(@NotNull Runnable task, long delayTicks) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        CompletableFuture.delayedExecutor(delayTicks * 50, TimeUnit.MILLISECONDS).execute(() -> {
+            if (!cancelled.get()) {
+                submit(task);
+            }
+        });
+        return () -> cancelled.set(true);
     }
 
     @Override

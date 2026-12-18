@@ -1,7 +1,11 @@
 package dev.blitical.aphrodite.reactive;
 
+import dev.blitical.aphrodite.reactive.time.Flash;
+import dev.blitical.aphrodite.reactive.time.FlashPattern;
+import dev.blitical.aphrodite.reactive.time.Timer;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -89,6 +93,61 @@ public interface Scope extends AutoCloseable {
     /// Signal<Resource<Profile>> profile = scope.resource(() -> database.loadProfile(playerId));
     /// ```
     <T> @NotNull Signal<Resource<T>> resource(@NotNull Supplier<CompletableFuture<T>> loader);
+
+    /// Runs `task` once, on the owning thread, **after `ticks` ticks**.
+    ///
+    /// - **Cancelled by itself** when this scope closes.
+    /// - Created inside an effect? Then it is cancelled before that effect runs again.
+    ///
+    /// ```java
+    /// scope.timeout(40, () -> status.set("Ready"));
+    /// ```
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    @NotNull Timer timeout(long ticks, @NotNull Runnable task);
+
+    /// Runs `task` on the owning thread **every `ticks` ticks**, starting `ticks` ticks from now.
+    ///
+    /// Stops when you close it or when this scope closes, just like [#timeout(long, Runnable)].
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    @NotNull Timer interval(long ticks, @NotNull Runnable task);
+
+    /// Like [#interval(long, Runnable)], but the task **gets its own [Timer]**, so it can stop itself.
+    ///
+    /// ```java
+    /// scope.interval(20, timer -> {
+    ///     if (secondsLeft.get() == 0) {
+    ///         timer.close();
+    ///         return;
+    ///     }
+    ///     secondsLeft.update(seconds -> seconds - 1);
+    /// });
+    /// ```
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    @NotNull Timer interval(long ticks, @NotNull Consumer<? super Timer> task);
+
+    /// A new [Flash] that **clears itself `ticks` ticks** after each [Flash#show(Object)].
+    ///
+    /// Same as `flash(Flash.monostable(ticks))`. Its countdown stops when this scope closes.
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    <T> @NotNull Flash<T> flash(long ticks);
+
+    /// A new [Flash] that turns on and off following `pattern`, like [Flash#astable(long, long)] for blinking.
+    ///
+    /// Its timers stop when this scope closes.
+    <T> @NotNull Flash<T> flash(@NotNull FlashPattern pattern);
+
+    /// Runs `action` right away **without subscribing** the running computed or effect to what it reads.
+    ///
+    /// - Anything created inside belongs to **this scope**, not to the running effect's current run, so it survives
+    ///   the effect running again.
+    /// - Use it in effects that keep their own state across runs, like a pane that adds and removes rows by key.
+    ///
+    /// @throws IllegalStateException if called from another thread
+    void untracked(@NotNull Runnable action);
 
     @NotNull Domain domain();
 

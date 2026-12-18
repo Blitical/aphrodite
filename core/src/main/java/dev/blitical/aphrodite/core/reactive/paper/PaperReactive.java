@@ -19,6 +19,7 @@ public final class PaperReactive implements Reactive, AutoCloseable {
 
     private final @NotNull Plugin plugin;
     private final @NotNull GlobalDomain globalDomain;
+    private final @NotNull Scope shared;
     private final @NotNull Map<UUID, EntityDomain> entityDomains = new ConcurrentHashMap<>();
     private final @NotNull Object creationLock = new Object();
     private volatile boolean closed;
@@ -26,11 +27,18 @@ public final class PaperReactive implements Reactive, AutoCloseable {
     public PaperReactive(@NotNull Plugin plugin) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.globalDomain = new GlobalDomain(plugin);
+        this.shared = ReactiveScope.root(globalDomain);
     }
 
     @Override
     public @NotNull Domain globalDomain() {
         return globalDomain;
+    }
+
+    /// Registered as a root of the global domain, so shutting the domain down closes it.
+    @Override
+    public @NotNull Scope shared() {
+        return shared;
     }
 
     @Override

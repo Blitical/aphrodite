@@ -15,12 +15,16 @@ import dev.blitical.aphrodite.reactive.MutableSignal;
 import dev.blitical.aphrodite.reactive.Resource;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
+import dev.blitical.aphrodite.reactive.time.Flash;
+import dev.blitical.aphrodite.reactive.time.FlashPattern;
+import dev.blitical.aphrodite.reactive.time.Timer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -141,6 +145,44 @@ public final class ReactiveScope extends Owned implements Scope {
     }
 
     @Override
+    public @NotNull Timer timeout(long ticks, @NotNull Runnable task) {
+        Objects.requireNonNull(task, "task");
+        return startTimer(ticks, timer -> task.run(), false);
+    }
+
+    @Override
+    public @NotNull Timer interval(long ticks, @NotNull Runnable task) {
+        Objects.requireNonNull(task, "task");
+        return startTimer(ticks, timer -> task.run(), true);
+    }
+
+    @Override
+    public @NotNull Timer interval(long ticks, @NotNull Consumer<? super Timer> task) {
+        return startTimer(ticks, task, true);
+    }
+
+    @Override
+    public <T> @NotNull Flash<T> flash(long ticks) {
+        return flash(Flash.monostable(ticks));
+    }
+
+    @Override
+    public <T> @NotNull Flash<T> flash(@NotNull FlashPattern pattern) {
+        Objects.requireNonNull(pattern, "pattern");
+        ensureOpen();
+        FlashSignal<T> flash = new FlashSignal<>(domain, pattern);
+        own(flash);
+        return flash;
+    }
+
+    @Override
+    public void untracked(@NotNull Runnable action) {
+        Objects.requireNonNull(action, "action");
+        ensureOwnerThread();
+        Tracker.runUntracked(action);
+    }
+
+    @Override
     public @NotNull Domain domain() {
         return domain;
     }
@@ -173,6 +215,24 @@ public final class ReactiveScope extends Owned implements Scope {
         }
     }
 
+    private @NotNull Timer startTimer(long ticks, @NotNull Consumer<? super Timer> task, boolean repeating) {
+        Objects.requireNonNull(task, "task");
+        requirePositiveTicks(ticks);
+        ensureOpen();
+
+        ScopeTimer timer = new ScopeTimer(domain, task, ticks, repeating);
+        if (domain.isOwnerThread()) {
+            attach(timer);
+            timer.start();
+        } else {
+            domain.execute(() -> {
+                attach(timer);
+                timer.start();
+            });
+        }
+        return timer;
+    }
+
     private void own(@NotNull Owned item) {
         if (domain.isOwnerThread()) {
             attach(item);
@@ -197,6 +257,12 @@ public final class ReactiveScope extends Owned implements Scope {
     private void ensureOwnerThread() {
         if (!domain.isOwnerThread()) {
             throw new IllegalStateException("Scope context can only be used on the owning thread of " + domain);
+        }
+    }
+
+    private static void requirePositiveTicks(long ticks) {
+        if (ticks < 1) {
+            throw new IllegalArgumentException("ticks must be at least 1, got " + ticks);
         }
     }
 

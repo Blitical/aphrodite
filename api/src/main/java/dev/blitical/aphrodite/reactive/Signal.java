@@ -19,4 +19,11 @@ public interface Signal<T> {
     ///
     /// Use it when you need the value once and don't want to re-run when it changes.
     @NotNull T peek();
+
+    /// A signal whose value **never changes**.
+    ///
+    /// Reading it subscribes nothing, so it costs no more than reading a field.
+    static <T> @NotNull Signal<T> constant(@NotNull T value) {
+        return new ConstantSignal<>(value);
+    }
 }

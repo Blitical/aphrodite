@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite.reactive;
 
+import dev.blitical.aphrodite.reactive.time.Timer;
 import org.jetbrains.annotations.NotNull;
 
 /// The thread that **owns** a group of signals, effects and scopes.
@@ -16,4 +17,18 @@ public interface Domain {
     ///
     /// **Retired domains drop tasks.** An entity's domain retires when the entity is removed.
     void execute(@NotNull Runnable task);
+
+    /// Runs `task` on the owning thread **after `delayTicks` ticks**.
+    ///
+    /// - Close the returned [Timer] to cancel it.
+    /// - Retired domains drop the task.
+    /// - Usually you want [Scope#timeout(long, Runnable)] instead, which cancels by itself when its scope closes.
+    ///
+    /// @throws IllegalArgumentException if `delayTicks` is less than 1
+    @NotNull Timer executeLater(long delayTicks, @NotNull Runnable task);
+
+    /// Reports `error` **the same way a failing effect's error is reported**, without stopping anything.
+    ///
+    /// Use it for problems that shouldn't break the whole GUI, like a duplicate key in a list.
+    void report(@NotNull Throwable error);
 }

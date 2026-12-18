@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite.core.reactive.graph;
 
+import java.util.function.Supplier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -19,6 +20,30 @@ public final class Tracker {
 
     public static @Nullable ObserverNode currentObserver() {
         return CURRENT.get().observer;
+    }
+
+    /// Runs `action` **without subscribing** whatever is running right now to the signals it reads.
+    ///
+    /// Scopes created inside `action` belong to their parent scope, never to the running effect's current run.
+    public static <T> T untracked(@NotNull Supplier<T> action) {
+        Tracker tracker = CURRENT.get();
+        ObserverNode previous = tracker.swap(null);
+        try {
+            return action.get();
+        } finally {
+            tracker.swap(previous);
+        }
+    }
+
+    /// Like [#untracked(Supplier)], for code that returns nothing.
+    public static void runUntracked(@NotNull Runnable action) {
+        Tracker tracker = CURRENT.get();
+        ObserverNode previous = tracker.swap(null);
+        try {
+            action.run();
+        } finally {
+            tracker.swap(previous);
+        }
     }
 
     static @NotNull Tracker current() {

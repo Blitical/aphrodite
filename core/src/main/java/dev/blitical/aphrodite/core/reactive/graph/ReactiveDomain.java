@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.core.reactive.graph;
 import dev.blitical.aphrodite.core.reactive.owner.Owned;
 import dev.blitical.aphrodite.core.reactive.owner.OwnedList;
 import dev.blitical.aphrodite.reactive.Domain;
+import dev.blitical.aphrodite.reactive.time.Timer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
@@ -21,6 +22,8 @@ import org.jetbrains.annotations.Nullable;
 public abstract class ReactiveDomain implements Domain {
 
     private static final int MAX_FLUSH_ROUNDS = 100;
+    private static final @NotNull Timer REFUSED = () -> {
+    };
 
     private final @NotNull Runnable scheduledFlush = this::runScheduledFlush;
     private final @NotNull OwnedList roots = new OwnedList();
@@ -61,6 +64,19 @@ public abstract class ReactiveDomain implements Domain {
     public final boolean tryExecute(@NotNull Runnable task) {
         Objects.requireNonNull(task, "task");
         return !retired.get() && submit(task);
+    }
+
+    @Override
+    public final @NotNull Timer executeLater(long delayTicks, @NotNull Runnable task) {
+        Objects.requireNonNull(task, "task");
+        if (delayTicks < 1) {
+            throw new IllegalArgumentException("delayTicks must be at least 1, got " + delayTicks);
+        }
+        if (retired.get()) {
+            return REFUSED;
+        }
+        Timer timer = submitLater(task, delayTicks);
+        return timer == null ? REFUSED : timer;
     }
 
     /// Runs dirty effects until none are left, then posts the cross-domain updates they produced.
@@ -162,6 +178,11 @@ public abstract class ReactiveDomain implements Domain {
     /// @return whether the scheduler accepted the task
     protected abstract boolean submit(@NotNull Runnable task);
 
+    /// Hands `task` to the owning thread's scheduler, to run after `delayTicks` ticks (at least 1).
+    ///
+    /// @return a timer that cancels the task, or `null` if the scheduler refused it
+    protected abstract @Nullable Timer submitLater(@NotNull Runnable task, long delayTicks);
+
     /// Reports an exception from an effect or cleanup. It **must not stop** the rest of the flush.
     protected abstract void reportError(@NotNull Throwable error);
 
@@ -209,6 +230,11 @@ public abstract class ReactiveDomain implements Domain {
             new ArrayList<>(remaining.values()).forEach(MirrorNode::disconnect);
         }
         incoming = null;
+    }
+
+    /// Reports an exception thrown by user code that the caller must survive, like a timer task.
+    public final void report(@NotNull Throwable error) {
+        reportError(error);
     }
 
     final void schedule(@NotNull EffectNode effect) {

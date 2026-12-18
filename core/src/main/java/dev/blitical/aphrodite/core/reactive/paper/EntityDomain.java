@@ -1,12 +1,15 @@
 package dev.blitical.aphrodite.core.reactive.paper;
 
 import dev.blitical.aphrodite.core.reactive.graph.ReactiveDomain;
+import dev.blitical.aphrodite.reactive.time.Timer;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import org.bukkit.entity.Entity;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /// A domain that **follows an entity** across regions.
 ///
@@ -46,6 +49,16 @@ final class EntityDomain extends ReactiveDomain {
     protected boolean submit(@NotNull Runnable task) {
         return plugin.isEnabled()
                 && entity.getScheduler().run(plugin, ignored -> task.run(), this::retireWithEntity) != null;
+    }
+
+    @Override
+    protected @Nullable Timer submitLater(@NotNull Runnable task, long delayTicks) {
+        if (!plugin.isEnabled()) {
+            return null;
+        }
+        ScheduledTask scheduled = entity.getScheduler()
+                .runDelayed(plugin, ignored -> task.run(), this::retireWithEntity, delayTicks);
+        return scheduled == null ? null : scheduled::cancel;
     }
 
     @Override
