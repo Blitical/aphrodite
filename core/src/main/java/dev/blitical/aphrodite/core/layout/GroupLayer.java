@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite.core.layout;
 
+import dev.blitical.aphrodite.core.event.Dispatch;
 import dev.blitical.aphrodite.core.event.HandlerChain;
 import dev.blitical.aphrodite.event.Propagation;
 import dev.blitical.aphrodite.layout.Position;
@@ -41,7 +42,6 @@ public final class GroupLayer<C> implements Layer<C> {
     private final @NotNull List<Placement<C>> children = new ArrayList<>();
     private final @NotNull MutableSignal<Integer> layoutVersion;
     private final @NotNull List<Signal<Cover<C>[]>> cells;
-    private @Nullable Position routedCell;
     private int nextOrder;
 
     public GroupLayer(@NotNull Scope scope, int width, int height, @NotNull Transparency<C> transparency,
@@ -81,11 +81,6 @@ public final class GroupLayer<C> implements Layer<C> {
         return placement;
     }
 
-    /// The cell currently being offered to this group's own handlers, or `null` outside routing. **Owning thread.**
-    public @Nullable Position routedCell() {
-        return routedCell;
-    }
-
     @Override
     public @NotNull C read(int x, int y) {
         for (Cover<C> cover : cells.get(y * width + x).get()) {
@@ -101,23 +96,13 @@ public final class GroupLayer<C> implements Layer<C> {
     }
 
     @Override
-    public @NotNull Propagation route(int x, int y, @NotNull Object event) {
+    public @NotNull Propagation route(int x, int y, @NotNull Dispatch dispatch) {
         for (Cover<C> cover : cells.get(y * width + x).peek()) {
-            if (cover.visible.peek() && cover.layer.route(x - cover.x, y - cover.y, event) == Propagation.CONSUME) {
+            if (cover.visible.peek() && cover.layer.route(x - cover.x, y - cover.y, dispatch) == Propagation.CONSUME) {
                 return Propagation.CONSUME;
             }
         }
-        if (handlers == null) {
-            return Propagation.PASS;
-        }
-
-        Position previous = routedCell;
-        routedCell = Position.of(x, y);
-        try {
-            return handlers.dispatch(event);
-        } finally {
-            routedCell = previous;
-        }
+        return handlers == null ? Propagation.PASS : handlers.dispatch(dispatch, Position.of(x, y));
     }
 
     @Override

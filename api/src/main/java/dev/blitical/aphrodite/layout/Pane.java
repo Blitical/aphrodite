@@ -3,8 +3,6 @@ package dev.blitical.aphrodite.layout;
 import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.element.Modifier;
 import dev.blitical.aphrodite.event.EventHandler;
-import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
 import dev.blitical.aphrodite.layout.modifier.PaneModifiers;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
@@ -126,12 +124,12 @@ public interface Pane<C> {
     /// Subscribes `handler` to events of `type` for the whole pane.
     ///
     /// Targeted events reach it **after every element in the pane** passed on them.
-    default <E extends ViewerEvent> @NotNull Pane<C> on(@NotNull Class<E> type,
+    default <E> @NotNull Pane<C> on(@NotNull Class<E> type,
             @NotNull EventHandler<? super E> handler) {
         return with(PaneModifiers.on(type, handler));
     }
 
-    /// Like [#on(Class, EventHandler)], for targeted events, and **tells `handler` which cell was hit**.
+    /// Like [#on(Class, EventHandler)], for events aimed at a cell, and **tells `handler` which cell was hit**.
     ///
     /// ```java
     /// grid.onCell(InventoryClick.class, (click, cell) -> {
@@ -139,7 +137,7 @@ public interface Pane<C> {
     ///     return Propagation.CONSUME;
     /// });
     /// ```
-    default <E extends TargetedEvent> @NotNull Pane<C> onCell(@NotNull Class<E> type,
+    default <E> @NotNull Pane<C> onCell(@NotNull Class<E> type,
             @NotNull CellHandler<? super E> handler) {
         return with(PaneModifiers.onCell(type, handler));
     }

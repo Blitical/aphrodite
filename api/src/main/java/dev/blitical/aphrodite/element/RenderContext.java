@@ -1,8 +1,11 @@
 package dev.blitical.aphrodite.element;
 
+import dev.blitical.aphrodite.event.Delivery;
+import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.EventHandler;
-import dev.blitical.aphrodite.event.ViewerEvent;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.reactive.Scope;
+import java.util.Objects;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
@@ -17,12 +20,40 @@ public interface RenderContext extends Scope {
 
     /// Calls `handler` for events of `type` aimed at this element, or sent to the whole screen.
     ///
-    /// - [dev.blitical.aphrodite.event.TargetedEvent]s only arrive when they target this element's cell.
-    /// - Other [ViewerEvent]s arrive whenever the viewer's screen receives one.
+    /// - **`type` can be any event class**: your own [dev.blitical.aphrodite.event.ViewerEvent]s, Bukkit events, or
+    ///   events of a platform someone [bridged](dev.blitical.aphrodite.event.Events#bridge).
+    /// - A resolver decides whose screen an event is for, and whether it is aimed at one cell or the whole screen.
+    ///   Events aimed at a cell only arrive when they hit this element's cell.
+    /// - Bridged events are only subscribed to while someone listens, so listening costs nothing elsewhere.
     /// - The subscription ends when this context closes. Subscribed inside an effect, it ends before that effect runs
     ///   again.
     /// - **Owning thread only.**
     ///
-    /// @throws IllegalStateException if called from another thread
-    <E extends ViewerEvent> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler);
+    /// @throws IllegalStateException if called from another thread, or if several bridges handle `type`
+    default <E> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
+        Objects.requireNonNull(handler, "handler");
+        on(type, ListenOptions.DEFAULT, (event, delivery) -> handler.handle(event));
+    }
+
+    /// Like [#on(Class, EventHandler)], and tells `handler` [how the event arrived](Delivery): its cell, whether it
+    /// came late, and the live inventory slot it reached.
+    ///
+    /// @throws IllegalStateException if called from another thread, or if several bridges handle `type`
+    default <E> void on(@NotNull Class<E> type, @NotNull DeliveryHandler<? super E> handler) {
+        on(type, ListenOptions.DEFAULT, handler);
+    }
+
+    /// Like [#on(Class, EventHandler)], with [ListenOptions] for bridged events, like a Bukkit priority.
+    ///
+    /// @throws IllegalStateException if called from another thread, or if several bridges handle `type`
+    default <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull EventHandler<? super E> handler) {
+        Objects.requireNonNull(handler, "handler");
+        on(type, options, (event, delivery) -> handler.handle(event));
+    }
+
+    /// Like [#on(Class, DeliveryHandler)], with [ListenOptions] for bridged events, like a Bukkit priority.
+    ///
+    /// @throws IllegalStateException if called from another thread, or if several bridges handle `type`
+    <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options, @NotNull DeliveryHandler<? super E> handler);
 }

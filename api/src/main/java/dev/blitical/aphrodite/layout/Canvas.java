@@ -2,7 +2,9 @@ package dev.blitical.aphrodite.layout;
 
 import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.element.RenderContext;
-import dev.blitical.aphrodite.event.TargetedEvent;
+import dev.blitical.aphrodite.event.ListenOptions;
+import dev.blitical.aphrodite.event.Propagation;
+import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
 
 /// A grid of cells you **fill with elements and panes**, stacked by `z`.
@@ -89,8 +91,14 @@ public interface Canvas<C> extends RenderContext {
     /// @throws IllegalStateException if called from another thread
     @NotNull LayerHandle pane(@NotNull Pane<C> pane, @NotNull Position position, @NotNull Area area, int z);
 
-    /// Subscribes `handler` to targeted events of `type` that no layer consumed, and **tells it which cell was hit**.
+    /// Subscribes `handler` to events of `type` aimed at a cell that no layer consumed, and **tells it which cell was
+    /// hit**. Events for the whole screen don't reach it.
     ///
     /// @throws IllegalStateException if called from another thread
-    <E extends TargetedEvent> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler);
+    default <E> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler) {
+        Objects.requireNonNull(handler, "handler");
+        on(type, ListenOptions.DEFAULT, (event, delivery) -> delivery.cell()
+                .map(cell -> handler.handle(event, cell))
+                .orElse(Propagation.PASS));
+    }
 }

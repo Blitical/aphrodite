@@ -1,5 +1,7 @@
 package dev.blitical.aphrodite.core.canvas;
 
+import dev.blitical.aphrodite.core.event.Dispatch;
+import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.event.Fallbacks;
 import dev.blitical.aphrodite.core.event.HandlerChain;
 import dev.blitical.aphrodite.core.layout.GroupLayer;
@@ -7,12 +9,12 @@ import dev.blitical.aphrodite.core.layout.Transparency;
 import dev.blitical.aphrodite.core.reactive.graph.ReactiveDomain;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
 import dev.blitical.aphrodite.event.Propagation;
-import dev.blitical.aphrodite.event.TargetedEvent;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -21,7 +23,7 @@ import org.jetbrains.annotations.Nullable;
 ///
 /// - Every cell has a composite computed over the root canvas. Its equality cut-off means a cell only notifies its
 ///   readers when the visible content really changed.
-/// - [#dispatch(Object, int)] is the single entry for clicks, custom targeted events and broadcasts.
+/// - [#dispatch(Dispatch, int)] delivers aimed events, like clicks. [#broadcast(Dispatch)] delivers the rest.
 public final class CanvasSession<C> {
 
     private final @NotNull ReactiveDomain domain;
@@ -31,10 +33,10 @@ public final class CanvasSession<C> {
     private final @NotNull List<Signal<C>> cells;
 
     public CanvasSession(@NotNull Scope scope, @NotNull Player viewer, @NotNull Transparency<C> transparency,
-            int width, int height) {
+            @NotNull EventInterest interest, int width, int height) {
         Objects.requireNonNull(scope, "scope");
         this.domain = ReactiveDomain.of(scope.domain());
-        this.environment = new MountEnvironment<>(viewer, transparency, new HandlerChain());
+        this.environment = new MountEnvironment<>(viewer, transparency, new HandlerChain(), interest);
         this.canvas = CanvasContext.create(scope, environment, width, height);
         this.cells = new ArrayList<>(width * height);
 
@@ -71,37 +73,43 @@ public final class CanvasSession<C> {
         return canvas.group().ownerAt(index % width, index / width);
     }
 
-    /// Delivers `event`, runs the fallback if nobody consumed it, then **flushes** so its effects show right away.
+    /// Delivers an **aimed** event to the layers at `cell`, topmost first, ending at the canvas's own handlers. With no
+    /// cell (`-1`), only the canvas's own handlers see it.
     ///
-    /// - **Targeted events** walk the layers at `cell`, topmost first, and end at the canvas's own handlers. With no
-    ///   cell (`-1`), only the canvas's own handlers see them.
-    /// - **Other events** go to the broadcast subscribers in order, **until one consumes it**.
+    /// - Runs the fallback if nobody consumed it, then **flushes** so its effects show right away.
     /// - Handlers run untracked: an effect that publishes an event doesn't subscribe to what its handlers read.
     /// - Owning thread only.
     ///
     /// @return whether a handler consumed the event
-    public boolean dispatch(@NotNull Object event, int cell) {
-        Objects.requireNonNull(event, "event");
-        // Untracked, so an effect that publishes an event never subscribes to what its handlers read.
-        Propagation result = Tracker.untracked(() -> deliver(event, cell));
-        domain.flush();
-        return result == Propagation.CONSUME;
+    public boolean dispatch(@NotNull Dispatch dispatch, int cell) {
+        Objects.requireNonNull(dispatch, "dispatch");
+        return deliver(dispatch, () -> {
+            if (cell < 0 || cell >= cells.size()) {
+                return canvas.handlers().dispatch(dispatch, null);
+            }
+            int width = canvas.width();
+            return canvas.group().route(cell % width, cell / width, dispatch);
+        });
     }
 
-    private @NotNull Propagation deliver(@NotNull Object event, int cell) {
-        Propagation result;
-        if (event instanceof TargetedEvent) {
-            int width = canvas.width();
-            result = cell >= 0 && cell < cells.size()
-                    ? canvas.group().route(cell % width, cell / width, event)
-                    : canvas.handlers().dispatch(event);
-        } else {
-            result = environment.broadcast().dispatch(event);
-        }
+    /// Delivers an event aimed at **the whole screen** to its subscribers in order, until one consumes it. Otherwise
+    /// works like [#dispatch(Dispatch, int)].
+    ///
+    /// @return whether a handler consumed the event
+    public boolean broadcast(@NotNull Dispatch dispatch) {
+        Objects.requireNonNull(dispatch, "dispatch");
+        return deliver(dispatch, () -> environment.broadcast().dispatch(dispatch, null));
+    }
 
-        if (result == Propagation.PASS) {
-            fallbacks.handle(event);
-        }
-        return result;
+    private boolean deliver(@NotNull Dispatch dispatch, @NotNull Supplier<Propagation> route) {
+        Propagation result = Tracker.untracked(() -> {
+            Propagation routed = route.get();
+            if (routed == Propagation.PASS) {
+                fallbacks.handle(dispatch.event());
+            }
+            return routed;
+        });
+        domain.flush();
+        return result == Propagation.CONSUME;
     }
 }

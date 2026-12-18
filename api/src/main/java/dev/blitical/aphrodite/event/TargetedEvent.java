@@ -14,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 /// **Elements never need to check whether an event is "for them":** they only ever see events for their own cell.
 ///
 /// An [Target.ItemId] whose item was replaced a moment ago (a retired id) still reaches the slot it was last shown in.
-/// An id the screen never issued, or forgot, reaches no element and goes straight to the fallback.
+/// **A target the screen can't find is dropped**: an id it never issued or already forgot, or a slot outside it.
 public interface TargetedEvent extends ViewerEvent {
 
     @NotNull Target target();

@@ -1,5 +1,8 @@
 package dev.blitical.aphrodite.core.inventory;
 
+import dev.blitical.aphrodite.core.event.EventInterest;
+import dev.blitical.aphrodite.core.event.ScreenRouter;
+import dev.blitical.aphrodite.event.Target;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.Screens;
 import dev.blitical.aphrodite.reactive.Domain;
@@ -12,34 +15,35 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /// Opens inventory screens on each viewer's own thread and **guards them until they are really closed**.
 ///
+/// It is also the [ScreenRouter] events reach screens through.
+///
 /// Render ticks are elapsed 50 ms units of wall-clock time. That works the same on Paper and Folia, but **drifts from
 /// real server ticks under lag**.
-public final class PaperScreens implements Screens {
+public final class PaperScreens implements Screens, ScreenRouter {
 
     private static final long NANOS_PER_TICK = 50_000_000L;
     private static final @NotNull LongSupplier WALL_CLOCK_TICKS = () -> System.nanoTime() / NANOS_PER_TICK;
 
     private final @NotNull Plugin host;
     private final @NotNull Reactive reactive;
+    private final @NotNull EventInterest interest;
     private final @NotNull ScreenGuard<InventorySession> guard = new ScreenGuard<>();
     private final @NotNull SessionIndex index = new SessionIndex();
     private final @NotNull Listener listener = new InventoryListener(guard, index);
 
-    public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive) {
+    public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive, @NotNull EventInterest interest) {
         this.host = Objects.requireNonNull(host, "host");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
+        this.interest = Objects.requireNonNull(interest, "interest");
     }
 
     /// The listener that routes inventory events. Register it once with the host plugin.
     public @NotNull Listener listener() {
         return listener;
-    }
-
-    @NotNull SessionIndex index() {
-        return index;
     }
 
     /// @throws IllegalStateException if Aphrodite is shutting down
@@ -53,14 +57,14 @@ public final class PaperScreens implements Screens {
 
         Domain domain = reactive.domain(viewer);
         if (domain.isOwnerThread() && !isHandlingEvent(viewer)) {
-            InventorySession.open(reactive, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+            InventorySession.open(reactive, interest, screen, viewer, WALL_CLOCK_TICKS, guard, index);
             return;
         }
 
         // Opening a window while the game handles an event of the current one is unsafe, so that waits a tick.
         Runnable opening = () -> {
             try {
-                InventorySession.open(reactive, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+                InventorySession.open(reactive, interest, screen, viewer, WALL_CLOCK_TICKS, guard, index);
             } catch (RuntimeException exception) {
                 host.getLogger().log(Level.SEVERE, "Could not open a screen for " + viewer.getName(), exception);
             }
@@ -69,6 +73,25 @@ public final class PaperScreens implements Screens {
             domain.executeLater(1, opening);
         } else {
             domain.execute(opening);
+        }
+    }
+
+    @Override
+    public void route(@NotNull Player viewer, @NotNull Object event, @Nullable Target target,
+            @Nullable Object channel) {
+        Domain domain = reactive.domain(viewer);
+        if (domain.isOwnerThread()) {
+            deliver(viewer, event, target, channel, false);
+        } else {
+            domain.execute(() -> deliver(viewer, event, target, channel, true));
+        }
+    }
+
+    private void deliver(@NotNull Player viewer, @NotNull Object event, @Nullable Target target,
+            @Nullable Object channel, boolean late) {
+        InventorySession session = index.find(viewer);
+        if (session != null) {
+            session.deliver(event, target, channel, late);
         }
     }
 

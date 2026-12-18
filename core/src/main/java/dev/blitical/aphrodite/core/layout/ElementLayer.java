@@ -1,7 +1,9 @@
 package dev.blitical.aphrodite.core.layout;
 
+import dev.blitical.aphrodite.core.event.Dispatch;
 import dev.blitical.aphrodite.core.event.HandlerChain;
 import dev.blitical.aphrodite.event.Propagation;
+import dev.blitical.aphrodite.layout.Position;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
@@ -29,8 +31,8 @@ public final class ElementLayer<C> implements Layer<C> {
     }
 
     @Override
-    public @NotNull Propagation route(int x, int y, @NotNull Object event) {
-        return transparency.isPass(output.peek()) ? Propagation.PASS : handlers.dispatch(event);
+    public @NotNull Propagation route(int x, int y, @NotNull Dispatch dispatch) {
+        return transparency.isPass(output.peek()) ? Propagation.PASS : handlers.dispatch(dispatch, Position.ORIGIN);
     }
 
     @Override

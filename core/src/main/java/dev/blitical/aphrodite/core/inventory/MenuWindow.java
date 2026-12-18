@@ -102,6 +102,26 @@ final class MenuWindow {
         }
     }
 
+    /// A copy of what the window holds in `slot` right now, or null if it is empty or not built yet.
+    @Nullable ItemStack held(int slot) {
+        InventoryView shown = view.peek().orElse(null);
+        ItemStack item = shown == null ? null : shown.getTopInventory().getItem(slot);
+        return item == null || item.isEmpty() ? null : item.clone();
+    }
+
+    /// Writes the rendered item into `slot` again and **resends the window**, undoing whatever the game or the
+    /// client changed about it.
+    void refresh(int slot) {
+        InventoryView shown = view.peek().orElse(null);
+        if (shown == null) {
+            return;
+        }
+        shown.getTopInventory().setItem(slot, rendered[slot]);
+        if (isShowing()) {
+            viewer.updateInventory();
+        }
+    }
+
     /// Puts the rendered result back if the window replaced it with its own, for windows that recompute it outside
     /// any event.
     void restoreResult() {

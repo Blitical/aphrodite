@@ -1,10 +1,10 @@
 package dev.blitical.aphrodite.layout.modifier;
 
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.event.TargetedEvent;
+import dev.blitical.aphrodite.event.DeliveryHandler;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.layout.Area;
 import dev.blitical.aphrodite.layout.Canvas;
-import dev.blitical.aphrodite.layout.CellHandler;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
@@ -63,11 +63,14 @@ final class TransformedCanvas<C> extends ForwardingCanvas<C> {
         return new MappedHandle(handle, area.width(), area.height());
     }
 
+    /// Cells reach handlers **in the pane's own coordinates**.
     @Override
-    public <E extends TargetedEvent> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler) {
+    public <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull DeliveryHandler<? super E> handler) {
         Objects.requireNonNull(handler, "handler");
-        delegate.onCell(type, (event, cell) -> handler.handle(event, transform.unmap(cell.x(), cell.y(), width,
-                height)));
+        delegate.on(type, options, (event, delivery) -> handler.handle(event, delivery.cell()
+                .map(cell -> delivery.atCell(transform.unmap(cell.x(), cell.y(), width, height)))
+                .orElse(delivery)));
     }
 
     private record TransformedPane<C>(@NotNull Pane<C> pane, @NotNull Transform transform) implements Pane<C> {

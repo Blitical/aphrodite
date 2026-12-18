@@ -1,12 +1,10 @@
 package dev.blitical.aphrodite.layout.modifier;
 
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.event.EventHandler;
-import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
+import dev.blitical.aphrodite.event.DeliveryHandler;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.layout.Area;
 import dev.blitical.aphrodite.layout.Canvas;
-import dev.blitical.aphrodite.layout.CellHandler;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
@@ -64,18 +62,14 @@ abstract class ForwardingCanvas<C> implements Canvas<C> {
     }
 
     @Override
-    public <E extends TargetedEvent> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler) {
-        delegate.onCell(type, handler);
-    }
-
-    @Override
     public @NotNull Player viewer() {
         return delegate.viewer();
     }
 
     @Override
-    public <E extends ViewerEvent> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
-        delegate.on(type, handler);
+    public <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull DeliveryHandler<? super E> handler) {
+        delegate.on(type, options, handler);
     }
 
     @Override

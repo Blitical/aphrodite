@@ -2,6 +2,8 @@ package dev.blitical.aphrodite.core.inventory;
 
 import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
+import dev.blitical.aphrodite.core.event.Dispatch;
+import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.inventory.menu.MenuContext;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupport;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupports;
@@ -11,7 +13,6 @@ import dev.blitical.aphrodite.core.render.RenderRegistry;
 import dev.blitical.aphrodite.event.ScreenCloseEvent;
 import dev.blitical.aphrodite.event.Target;
 import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
 import dev.blitical.aphrodite.inventory.ClickArea;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
@@ -60,6 +61,7 @@ final class InventorySession implements MenuContext {
     private final @NotNull CanvasSession<ItemCell> canvas;
     private final @NotNull RenderRegistry registry;
     private final @NotNull MenuWindow window;
+    private final @Nullable WindowSlot @NotNull [] liveSlots;
     private final @NotNull MutableSignal<Signal<Component>> titleSource;
     private final @NotNull List<MenuHandler<?>> menuHandlers = new ArrayList<>();
     private final @NotNull List<Runnable> slotListeners = new ArrayList<>();
@@ -74,31 +76,34 @@ final class InventorySession implements MenuContext {
     private boolean reopenWanted;
     private boolean reopenScheduled;
 
-    private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull InventoryScreen screen,
-            @NotNull LongSupplier clock) {
+    private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull EventInterest interest,
+            @NotNull InventoryScreen screen, @NotNull LongSupplier clock) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
         this.scope = Objects.requireNonNull(scope, "scope");
         this.kind = screen.kind();
         this.size = kind.size();
         this.shownTitle = screen.title();
         this.wantedTitle = shownTitle;
-        this.canvas = new CanvasSession<>(scope, viewer, ItemCellTransparency.INSTANCE, kind.columns(), kind.rows());
+        this.canvas = new CanvasSession<>(scope, viewer, ItemCellTransparency.INSTANCE, interest, kind.columns(),
+                kind.rows());
         this.registry = new RenderRegistry(size, clock, RETIRE_WINDOW_TICKS);
         this.titleSource = scope.signal(Signal.constant(shownTitle));
 
         MenuSupport support = MenuSupports.of(kind);
         this.window = new MenuWindow(viewer, scope, kind, support);
+        this.liveSlots = new WindowSlot[size];
         this.controls = support.createControls(this);
     }
 
     /// Builds the session, runs the setup and opens the window. **Viewer's thread only.**
     ///
     /// If the setup throws, or another plugin cancels the opening, the session's scope is closed.
-    static void open(@NotNull Reactive reactive, @NotNull InventoryScreen screen, @NotNull Player viewer,
-            @NotNull LongSupplier clock, @NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index) {
+    static void open(@NotNull Reactive reactive, @NotNull EventInterest interest, @NotNull InventoryScreen screen,
+            @NotNull Player viewer, @NotNull LongSupplier clock, @NotNull ScreenGuard<InventorySession> guard,
+            @NotNull SessionIndex index) {
         Scope scope = reactive.rootScope(reactive.domain(viewer));
         try {
-            InventorySession session = new InventorySession(viewer, scope, screen, clock);
+            InventorySession session = new InventorySession(viewer, scope, interest, screen, clock);
             guard.track(session);
             scope.onCleanup(() -> {
                 // While shutting down, the session stays findable until its window really closed.
@@ -270,7 +275,8 @@ final class InventorySession implements MenuContext {
         Click click = new Click(viewer, target, rawSlot, area, event.getClick(), event.getAction(),
                 event.getHotbarButton(), cursorId, stale);
         int clicked = cell;
-        dispatch(() -> canvas.dispatch(click, clicked));
+        Dispatch dispatch = new Dispatch(click, null, viewer, target, false, liveSlot(cell));
+        dispatch(() -> canvas.dispatch(dispatch, clicked));
         event.setCancelled(deniedBefore || click.cancelsVanilla());
     }
 
@@ -335,26 +341,39 @@ final class InventorySession implements MenuContext {
         });
     }
 
-    /// Delivers a custom event. **A targeted event whose target no longer shows is dropped**, so an outdated item
-    /// never reaches whatever replaced it.
-    void publish(@NotNull ViewerEvent event) {
-        if (isClosed()) {
+    /// Delivers a resolved event. **An event whose target no longer shows is dropped**, so an outdated item never
+    /// reaches whatever replaced it.
+    ///
+    /// @param target where it is aimed, or null for the whole screen
+    /// @param channel the bridge channel it came through, or null when published directly
+    /// @param late whether it was handed over from another thread
+    void deliver(@NotNull Object event, @Nullable Target target, @Nullable Object channel, boolean late) {
+        if (isClosed() || !opened) {
             return;
         }
-        if (event instanceof TargetedEvent targeted) {
-            int cell = resolve(targeted.target());
-            if (cell >= 0) {
-                canvas.dispatch(event, cell);
-            }
+        if (target == null) {
+            Dispatch dispatch = new Dispatch(event, channel, viewer, null, late, null);
+            dispatch(() -> {
+                if (event instanceof TargetedEvent) {
+                    canvas.dispatch(dispatch, -1);
+                } else {
+                    canvas.broadcast(dispatch);
+                }
+            });
             return;
         }
-        canvas.dispatch(event, -1);
+
+        int cell = resolve(target);
+        if (cell >= 0) {
+            Dispatch dispatch = new Dispatch(event, channel, viewer, target, late, liveSlot(cell));
+            dispatch(() -> canvas.dispatch(dispatch, cell));
+        }
     }
 
     private void finishClose() {
         closing = true;
         try {
-            dispatch(() -> canvas.dispatch(new ScreenCloseEvent(viewer), -1));
+            dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseEvent(viewer), viewer)));
         } finally {
             try {
                 window.clear();
@@ -413,6 +432,18 @@ final class InventorySession implements MenuContext {
             // Another plugin refused the new window. Paper already closed the old one, so the screen closes too.
             finishClose();
         }
+    }
+
+    private @Nullable WindowSlot liveSlot(int cell) {
+        if (cell < 0 || cell >= size) {
+            return null;
+        }
+        WindowSlot slot = liveSlots[cell];
+        if (slot == null) {
+            slot = new WindowSlot(window, cell);
+            liveSlots[cell] = slot;
+        }
+        return slot;
     }
 
     private boolean isOutdated(long id) {

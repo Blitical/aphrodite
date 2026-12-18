@@ -4,15 +4,13 @@ import dev.blitical.aphrodite.core.canvas.CanvasContext;
 import dev.blitical.aphrodite.core.event.Fallbacks;
 import dev.blitical.aphrodite.core.reactive.ForwardingScope;
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.event.EventHandler;
-import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
+import dev.blitical.aphrodite.event.DeliveryHandler;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.inventory.InventoryCanvas;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.layout.Area;
-import dev.blitical.aphrodite.layout.CellHandler;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
@@ -71,7 +69,7 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     }
 
     @Override
-    public <E extends ViewerEvent> void onUnhandled(@NotNull Class<E> type, @NotNull Consumer<? super E> fallback) {
+    public <E> void onUnhandled(@NotNull Class<E> type, @NotNull Consumer<? super E> fallback) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(fallback, "fallback");
         if (!domain().isOwnerThread()) {
@@ -124,17 +122,13 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     }
 
     @Override
-    public <E extends TargetedEvent> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler) {
-        canvas.onCell(type, handler);
-    }
-
-    @Override
     public @NotNull Player viewer() {
         return canvas.viewer();
     }
 
     @Override
-    public <E extends ViewerEvent> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
-        canvas.on(type, handler);
+    public <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull DeliveryHandler<? super E> handler) {
+        canvas.on(type, options, handler);
     }
 }

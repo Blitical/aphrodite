@@ -1,19 +1,18 @@
 package dev.blitical.aphrodite.layout.modifier;
 
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.event.EventHandler;
+import dev.blitical.aphrodite.event.DeliveryHandler;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.event.Propagation;
-import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
 import dev.blitical.aphrodite.layout.Area;
 import dev.blitical.aphrodite.layout.Canvas;
-import dev.blitical.aphrodite.layout.CellHandler;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Mask;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
 import dev.blitical.aphrodite.reactive.MutableSignal;
 import dev.blitical.aphrodite.reactive.Signal;
+import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -57,24 +56,15 @@ final class MaskedCanvas<C> extends ForwardingCanvas<C> {
         return new TrackedHandle(delegate.pane(mask(pane, mask, origin, at), position, area, z), at);
     }
 
-    /// Targeted handlers **ignore hidden cells**, like the elements there. Other events pass straight through.
+    /// Events aimed at a cell **ignore hidden cells**, like the elements there. Events for the whole screen pass
+    /// straight through.
     @Override
-    public <E extends ViewerEvent> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
-        if (TargetedEvent.class.isAssignableFrom(type)) {
-            onVisibleCell(type.asSubclass(TargetedEvent.class), event -> handler.handle(type.cast(event)));
-        } else {
-            delegate.on(type, handler);
-        }
-    }
-
-    @Override
-    public <E extends TargetedEvent> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler) {
-        delegate.onCell(type, (event, cell) -> isHidden(cell) ? Propagation.PASS : handler.handle(event, cell));
-    }
-
-    private <E extends TargetedEvent> void onVisibleCell(@NotNull Class<E> type,
-            @NotNull EventHandler<? super E> handler) {
-        delegate.onCell(type, (event, cell) -> isHidden(cell) ? Propagation.PASS : handler.handle(event));
+    public <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull DeliveryHandler<? super E> handler) {
+        Objects.requireNonNull(handler, "handler");
+        delegate.on(type, options, (event, delivery) -> delivery.cell().filter(this::isHidden).isPresent()
+                ? Propagation.PASS
+                : handler.handle(event, delivery));
     }
 
     private boolean isHidden(@NotNull Position cell) {

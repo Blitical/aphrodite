@@ -1,12 +1,13 @@
 package dev.blitical.aphrodite.core.canvas;
 
+import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.event.HandlerChain;
 import dev.blitical.aphrodite.core.event.Subscription;
 import dev.blitical.aphrodite.core.reactive.ForwardingScope;
 import dev.blitical.aphrodite.element.RenderContext;
-import dev.blitical.aphrodite.event.EventHandler;
+import dev.blitical.aphrodite.event.DeliveryHandler;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
 import dev.blitical.aphrodite.reactive.Scope;
 import java.util.Objects;
 import org.bukkit.entity.Player;
@@ -15,8 +16,9 @@ import org.jetbrains.annotations.Nullable;
 
 /// The [RenderContext] of one mounted element, page or canvas.
 ///
-/// A subscription goes into this context's own chain, which targeted routing walks, and **also** into the session's
-/// broadcast chain unless its type can only ever be targeted.
+/// - A subscription goes into this context's own chain, which targeted routing walks, and **also** into the session's
+///   broadcast chain unless its type can only ever be targeted.
+/// - It holds a lease on the bridge channel for its type while it lasts, so bridges subscribe only to what is used.
 public class MountContext extends ForwardingScope implements RenderContext {
 
     private final @NotNull MountEnvironment<?> environment;
@@ -35,15 +37,29 @@ public class MountContext extends ForwardingScope implements RenderContext {
     }
 
     @Override
-    public final <E extends ViewerEvent> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
+    public final <E> void on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull DeliveryHandler<? super E> handler) {
         Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(options, "options");
         Objects.requireNonNull(handler, "handler");
         requireOwnerThread();
 
-        HandlerChain broadcast = environment.broadcast();
-        Subscription<E> local = handlers.add(type, handler);
-        Subscription<E> shared = TargetedEvent.class.isAssignableFrom(type) ? null : broadcast.add(type, handler);
-        onCleanup(() -> unsubscribe(local, shared));
+        EventInterest.Lease lease = environment.interest().listen(type, options);
+        try {
+            Object channel = lease.channel();
+            HandlerChain broadcast = environment.broadcast();
+            Subscription<E> local = handlers.add(type, channel, handler);
+            Subscription<E> shared = TargetedEvent.class.isAssignableFrom(type)
+                    ? null
+                    : broadcast.add(type, channel, handler);
+            onCleanup(() -> {
+                unsubscribe(local, shared);
+                lease.release();
+            });
+        } catch (RuntimeException exception) {
+            lease.release();
+            throw exception;
+        }
     }
 
     public final @NotNull HandlerChain handlers() {

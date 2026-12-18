@@ -3,8 +3,6 @@ package dev.blitical.aphrodite.layout.modifier;
 import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.element.Modifier;
 import dev.blitical.aphrodite.event.EventHandler;
-import dev.blitical.aphrodite.event.TargetedEvent;
-import dev.blitical.aphrodite.event.ViewerEvent;
 import dev.blitical.aphrodite.layout.Area;
 import dev.blitical.aphrodite.layout.Canvas;
 import dev.blitical.aphrodite.layout.CellHandler;
@@ -135,7 +133,7 @@ public final class PaneModifiers {
     ///
     /// - Targeted events reach it **after every element in the pane** passed on them.
     /// - Among pane handlers, **the outermost modifier runs first**, like element modifiers.
-    public static <C, E extends ViewerEvent> @NotNull PaneModifier<C> on(@NotNull Class<E> type,
+    public static <C, E> @NotNull PaneModifier<C> on(@NotNull Class<E> type,
             @NotNull EventHandler<? super E> handler) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(handler, "handler");
@@ -146,7 +144,7 @@ public final class PaneModifiers {
     }
 
     /// Like [#on(Class, EventHandler)], and tells `handler` which cell of the pane was hit.
-    public static <C, E extends TargetedEvent> @NotNull PaneModifier<C> onCell(@NotNull Class<E> type,
+    public static <C, E> @NotNull PaneModifier<C> onCell(@NotNull Class<E> type,
             @NotNull CellHandler<? super E> handler) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(handler, "handler");

@@ -1,9 +1,12 @@
 package dev.blitical.aphrodite.core.canvas;
 
+import dev.blitical.aphrodite.core.event.Dispatch;
+import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.layout.Transparency;
 import dev.blitical.aphrodite.core.reactive.ManualDomain;
 import dev.blitical.aphrodite.core.reactive.ReactiveScope;
 import dev.blitical.aphrodite.element.Element;
+import dev.blitical.aphrodite.event.TargetedEvent;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.lang.reflect.Proxy;
@@ -38,7 +41,11 @@ public final class TestCanvas {
     private final int @NotNull [] cellRuns;
 
     public TestCanvas(int width, int height) {
-        session = new CanvasSession<>(scope, viewer(), STRINGS, width, height);
+        this(width, height, EventInterest.NONE);
+    }
+
+    public TestCanvas(int width, int height, @NotNull EventInterest interest) {
+        session = new CanvasSession<>(scope, viewer(), STRINGS, interest, width, height);
         cellRuns = new int[width * height];
     }
 
@@ -53,6 +60,18 @@ public final class TestCanvas {
             });
         }
         return this;
+    }
+
+    /// Delivers `event` like a screen does: targeted events at `cell` (`-1` for none), the rest to every listener.
+    ///
+    /// @return whether a handler consumed it
+    public boolean deliver(@NotNull Object event, int cell) {
+        return deliver(session, event, cell);
+    }
+
+    public static boolean deliver(@NotNull CanvasSession<?> session, @NotNull Object event, int cell) {
+        Dispatch dispatch = Dispatch.direct(event, viewer());
+        return event instanceof TargetedEvent ? session.dispatch(dispatch, cell) : session.broadcast(dispatch);
     }
 
     public @NotNull CanvasContext<String> canvas() {

@@ -30,7 +30,7 @@ final class ClickVanillaTest {
         button(click -> Propagation.CONSUME);
 
         Click click = click(ClickArea.TOP, InventoryAction.PICKUP_ALL);
-        test.session.dispatch(click, 0);
+        test.deliver(click, 0);
 
         assertTrue(click.cancelsVanilla());
     }
@@ -44,7 +44,7 @@ final class ClickVanillaTest {
         test.session.fallbacks().set(InventoryClick.class, click -> log.add("fallback"));
 
         Click click = click(ClickArea.TOP, InventoryAction.PICKUP_ALL);
-        test.session.dispatch(click, 0);
+        test.deliver(click, 0);
 
         assertTrue(click.isVanillaAllowed());
         assertEquals(List.of("fallback"), log);
@@ -58,9 +58,9 @@ final class ClickVanillaTest {
         });
 
         Click pickup = click(ClickArea.TOP, InventoryAction.PICKUP_ALL);
-        test.session.dispatch(pickup, 0);
+        test.deliver(pickup, 0);
         Click swap = click(ClickArea.TOP, InventoryAction.HOTBAR_SWAP);
-        test.session.dispatch(swap, 0);
+        test.deliver(swap, 0);
 
         assertTrue(pickup.cancelsVanilla());
         assertTrue(swap.cancelsVanilla());
@@ -69,16 +69,16 @@ final class ClickVanillaTest {
     @Test
     void unhandledClicksAreCancelledAndClicksMovingItemsIntoTheScreenStayCancelled() {
         Click ignored = click(ClickArea.PLAYER, InventoryAction.PICKUP_ALL);
-        test.session.dispatch(ignored, -1);
+        test.deliver(ignored, -1);
         assertTrue(ignored.cancelsVanilla());
 
         test.session.fallbacks().set(InventoryClick.class, InventoryClick::allowVanilla);
         Click shiftIntoScreen = click(ClickArea.PLAYER, InventoryAction.MOVE_TO_OTHER_INVENTORY);
-        test.session.dispatch(shiftIntoScreen, -1);
+        test.deliver(shiftIntoScreen, -1);
         Click collect = click(ClickArea.PLAYER, InventoryAction.COLLECT_TO_CURSOR);
-        test.session.dispatch(collect, -1);
+        test.deliver(collect, -1);
         Click ownInventory = click(ClickArea.PLAYER, InventoryAction.PICKUP_ALL);
-        test.session.dispatch(ownInventory, -1);
+        test.deliver(ownInventory, -1);
 
         assertTrue(shiftIntoScreen.cancelsVanilla());
         assertTrue(collect.cancelsVanilla());

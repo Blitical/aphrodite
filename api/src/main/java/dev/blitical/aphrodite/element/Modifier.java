@@ -1,7 +1,8 @@
 package dev.blitical.aphrodite.element;
 
+import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.EventHandler;
-import dev.blitical.aphrodite.event.ViewerEvent;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
 import java.util.Optional;
@@ -69,13 +70,27 @@ public interface Modifier<O> {
 
     /// A modifier that **subscribes `handler`** to events of `type` aimed at the element it wraps.
     ///
-    /// The handler is subscribed before the wrapped element renders, so it sees events before the element does.
-    static <O, E extends ViewerEvent> @NotNull Modifier<O> on(@NotNull Class<E> type,
-            @NotNull EventHandler<? super E> handler) {
+    /// - `type` can be any event class, see [RenderContext#on(Class, EventHandler)].
+    /// - The handler is subscribed before the wrapped element renders, so it sees events before the element does.
+    static <O, E> @NotNull Modifier<O> on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
+        Objects.requireNonNull(handler, "handler");
+        return on(type, ListenOptions.DEFAULT, (event, delivery) -> handler.handle(event));
+    }
+
+    /// Like [#on(Class, EventHandler)], and tells `handler` [how the event arrived](DeliveryHandler), including the
+    /// live inventory slot it reached.
+    static <O, E> @NotNull Modifier<O> on(@NotNull Class<E> type, @NotNull DeliveryHandler<? super E> handler) {
+        return on(type, ListenOptions.DEFAULT, handler);
+    }
+
+    /// Like [#on(Class, DeliveryHandler)], with [ListenOptions] for bridged events, like a Bukkit priority.
+    static <O, E> @NotNull Modifier<O> on(@NotNull Class<E> type, @NotNull ListenOptions options,
+            @NotNull DeliveryHandler<? super E> handler) {
         Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(options, "options");
         Objects.requireNonNull(handler, "handler");
         return element -> context -> {
-            context.on(type, handler);
+            context.on(type, options, handler);
             return element.render(context);
         };
     }

@@ -1,15 +1,11 @@
 package dev.blitical.aphrodite.core.canvas;
 
 import dev.blitical.aphrodite.core.event.HandlerChain;
-import dev.blitical.aphrodite.core.event.Subscription;
 import dev.blitical.aphrodite.core.layout.GroupLayer;
 import dev.blitical.aphrodite.core.layout.Layer;
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.event.Propagation;
-import dev.blitical.aphrodite.event.TargetedEvent;
 import dev.blitical.aphrodite.layout.Area;
 import dev.blitical.aphrodite.layout.Canvas;
-import dev.blitical.aphrodite.layout.CellHandler;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
@@ -81,19 +77,6 @@ public final class CanvasContext<C> extends MountContext implements Canvas<C> {
         requireOwnerThread();
         return place(position.x(), position.y(), area.width(), area.height(), z,
                 layerScope -> Mounter.pane(pane, layerScope, environment, area.width(), area.height()));
-    }
-
-    @Override
-    public <E extends TargetedEvent> void onCell(@NotNull Class<E> type, @NotNull CellHandler<? super E> handler) {
-        Objects.requireNonNull(type, "type");
-        Objects.requireNonNull(handler, "handler");
-        requireOwnerThread();
-
-        Subscription<E> subscription = handlers().add(type, event -> {
-            Position cell = group.routedCell();
-            return cell == null ? Propagation.PASS : handler.handle(event, cell);
-        });
-        onCleanup(() -> handlers().remove(subscription));
     }
 
     private @NotNull LayerHandle place(int x, int y, int width, int height, int z,

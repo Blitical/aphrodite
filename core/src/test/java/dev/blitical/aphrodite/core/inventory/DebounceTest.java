@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.canvas.TestCanvas;
+import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.reactive.ManualDomain;
 import dev.blitical.aphrodite.core.reactive.ReactiveScope;
 import dev.blitical.aphrodite.element.Element;
@@ -25,7 +26,7 @@ final class DebounceTest {
     private final ManualDomain domain = new ManualDomain();
     private final Scope scope = ReactiveScope.root(domain);
     private final CanvasSession<ItemCell> session =
-            new CanvasSession<>(scope, TestCanvas.viewer(), ItemCellTransparency.INSTANCE, 1, 1);
+            new CanvasSession<>(scope, TestCanvas.viewer(), ItemCellTransparency.INSTANCE, EventInterest.NONE, 1, 1);
     private final AtomicInteger purchases = new AtomicInteger();
 
     @Test
@@ -52,7 +53,7 @@ final class DebounceTest {
     }
 
     private void click() {
-        session.dispatch(new Click(TestCanvas.viewer(), Target.slot(0), 0, ClickArea.TOP, ClickType.LEFT,
+        TestCanvas.deliver(session, new Click(TestCanvas.viewer(), Target.slot(0), 0, ClickArea.TOP, ClickType.LEFT,
                 InventoryAction.PICKUP_ALL, -1, 0, false), 0);
     }
 }

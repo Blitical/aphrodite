@@ -51,7 +51,7 @@ final class ListPaneTest {
         assertInstanceOf(IllegalStateException.class, test.domain.errors.getFirst());
         assertEquals(List.of("broken"), closed);
 
-        test.session.dispatch(new Ping(TestCanvas.viewer()), -1);
+        test.deliver(new Ping(TestCanvas.viewer()), -1);
         assertEquals(Set.of("a", "b", "c"), Set.copyOf(heard));
     }
 

@@ -42,7 +42,7 @@ final class PaneModifiersTest {
 
         assertEquals(List.of("c", "b", "a"), test.watch().shown());
 
-        test.session.dispatch(new Poke(TestCanvas.viewer(), Target.slot(0)), 0);
+        test.deliver(new Poke(TestCanvas.viewer(), Target.slot(0)), 0);
         assertEquals(List.of(Position.of(2, 0)), hits);
     }
 
@@ -75,8 +75,8 @@ final class PaneModifiersTest {
                 })
                 .mask("01"));
 
-        test.session.dispatch(new Poke(TestCanvas.viewer(), Target.slot(0)), 0);
-        test.session.dispatch(new Poke(TestCanvas.viewer(), Target.slot(1)), 1);
+        test.deliver(new Poke(TestCanvas.viewer(), Target.slot(0)), 0);
+        test.deliver(new Poke(TestCanvas.viewer(), Target.slot(1)), 1);
         assertEquals(List.of(Position.of(1, 0)), hits);
     }
 

@@ -1,7 +1,6 @@
 package dev.blitical.aphrodite.inventory;
 
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.event.ViewerEvent;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.layout.Canvas;
@@ -54,7 +53,7 @@ public interface InventoryCanvas extends Canvas<ItemCell> {
     /// ```
     ///
     /// @throws IllegalStateException if called from another thread
-    <E extends ViewerEvent> void onUnhandled(@NotNull Class<E> type, @NotNull Consumer<? super E> fallback);
+    <E> void onUnhandled(@NotNull Class<E> type, @NotNull Consumer<? super E> fallback);
 
     /// Makes the window title **follow `title`**, replacing the screen's fixed title.
     ///

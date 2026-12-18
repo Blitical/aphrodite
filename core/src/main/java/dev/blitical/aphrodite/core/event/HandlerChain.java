@@ -1,15 +1,19 @@
 package dev.blitical.aphrodite.core.event;
 
-import dev.blitical.aphrodite.event.EventHandler;
+import dev.blitical.aphrodite.event.Delivery;
+import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.Propagation;
+import dev.blitical.aphrodite.layout.Position;
 import java.util.Arrays;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /// Event handlers in **subscription order**. Owning thread only.
 ///
 /// Handlers may subscribe or unsubscribe while an event is being dispatched:
 ///
-/// - **Dispatch allocates nothing.** It walks the array as it was when the dispatch started.
+/// - **Dispatch allocates at most one [Delivery]**, and only once a handler accepts the event. It walks the array as
+///   it was when the dispatch started.
 /// - Removal leaves a hole that is compacted once the outermost dispatch ends, so indices never shift under a running
 ///   dispatch.
 /// - Handlers added during a dispatch only see the next event.
@@ -22,8 +26,10 @@ public final class HandlerChain {
     private int dispatching;
     private boolean holes;
 
-    public <E> @NotNull Subscription<E> add(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
-        Subscription<E> subscription = new Subscription<>(type, handler);
+    /// @param channel the bridge channel the subscription listens through, or null; see [Subscription]
+    public <E> @NotNull Subscription<E> add(@NotNull Class<E> type, @Nullable Object channel,
+            @NotNull DeliveryHandler<? super E> handler) {
+        Subscription<E> subscription = new Subscription<>(type, channel, handler);
         if (size == entries.length) {
             entries = Arrays.copyOf(entries, Math.max(4, size * 2));
         }
@@ -48,8 +54,10 @@ public final class HandlerChain {
         return size == 0;
     }
 
-    /// Offers `event` to each handler in order, **stopping at the first one that consumes it**.
-    public @NotNull Propagation dispatch(@NotNull Object event) {
+    /// Offers the event to each handler in order, **stopping at the first one that consumes it**.
+    ///
+    /// @param cell the cell it hit, in the coordinates of this chain's owner, or null for the whole screen
+    public @NotNull Propagation dispatch(@NotNull Dispatch dispatch, @Nullable Position cell) {
         int end = size;
         if (end == 0) {
             return Propagation.PASS;
@@ -57,9 +65,16 @@ public final class HandlerChain {
 
         dispatching++;
         try {
+            Delivery delivery = null;
             for (int index = 0; index < end; index++) {
                 Subscription<?> subscription = entries[index];
-                if (subscription != null && subscription.offer(event) == Propagation.CONSUME) {
+                if (subscription == null || !subscription.accepts(dispatch)) {
+                    continue;
+                }
+                if (delivery == null) {
+                    delivery = dispatch.at(cell);
+                }
+                if (subscription.offer(dispatch, delivery) == Propagation.CONSUME) {
                     return Propagation.CONSUME;
                 }
             }
