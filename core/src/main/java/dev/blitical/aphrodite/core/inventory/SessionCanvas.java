@@ -7,6 +7,7 @@ import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.inventory.InventoryCanvas;
+import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
@@ -87,11 +88,67 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     }
 
     @Override
+    public void closable(@NotNull Signal<Boolean> closable) {
+        Objects.requireNonNull(closable, "closable");
+        ensureOwnerThread("Closability");
+        session.closable(closable);
+    }
+
+    @Override
+    public void closeWhen(@NotNull Signal<Boolean> condition) {
+        Objects.requireNonNull(condition, "condition");
+        ensureOwnerThread("Closing conditions");
+        session.closeWhen(condition);
+    }
+
+    @Override
+    public int depth() {
+        return session.depth();
+    }
+
+    @Override
+    public void push(@NotNull InventoryScreen screen) {
+        session.navigator().push(screen);
+    }
+
+    @Override
+    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type,
+            @NotNull Consumer<? super R> onResult) {
+        session.navigator().push(screen, type, onResult);
+    }
+
+    @Override
+    public void back() {
+        session.navigator().back();
+    }
+
+    @Override
+    public void replace(@NotNull InventoryScreen screen) {
+        session.navigator().replace(screen);
+    }
+
+    @Override
+    public void home() {
+        session.navigator().home();
+    }
+
+    @Override
+    public void finish(@NotNull Object result) {
+        session.navigator().finish(result);
+    }
+
+    @Override
     public void close() {
         if (!domain().isOwnerThread()) {
             throw new IllegalStateException("A screen can only be closed on the viewer's own thread");
         }
         session.close();
+    }
+
+    private void ensureOwnerThread(@NotNull String what) {
+        if (!domain().isOwnerThread()) {
+            throw new IllegalStateException(what + " can only be set on the viewer's own thread");
+        }
     }
 
     @Override

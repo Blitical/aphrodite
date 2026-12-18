@@ -1,7 +1,7 @@
 package dev.blitical.aphrodite.testkit.defaults;
 
 import dev.blitical.aphrodite.event.Propagation;
-import dev.blitical.aphrodite.event.ScreenCloseEvent;
+import dev.blitical.aphrodite.event.lifecycle.ScreenCloseEvent;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.Item;
 import dev.blitical.aphrodite.inventory.click.Clicks;

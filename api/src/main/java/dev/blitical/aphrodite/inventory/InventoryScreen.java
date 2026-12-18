@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.inventory;
 
 import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.Screen;
+import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import java.util.Objects;
@@ -26,16 +27,40 @@ import org.jetbrains.annotations.NotNull;
 /// counter.open(player);
 /// ```
 ///
+/// Need it to stay put until the player picks something, or to freeze while a screen is pushed over it? Use
+/// [#builder(MenuKind)], or change a screen with [#options(ScreenOptions)].
+///
 /// @param kind which window it opens
 /// @param title the window title, until the setup sets a live one with `InventoryCanvas.title`
 /// @param setup fills the screen, once per viewer
+/// @param options how it behaves around closing and pausing
 public record InventoryScreen(@NotNull MenuKind<?> kind, @NotNull Component title,
-        @NotNull Consumer<? super InventoryCanvas> setup) implements Screen {
+        @NotNull Consumer<? super InventoryCanvas> setup, @NotNull ScreenOptions options) implements Screen {
 
     public InventoryScreen {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(title, "title");
         Objects.requireNonNull(setup, "setup");
+        Objects.requireNonNull(options, "options");
+    }
+
+    /// A screen with the [default options](ScreenOptions#DEFAULT).
+    public InventoryScreen(@NotNull MenuKind<?> kind, @NotNull Component title,
+            @NotNull Consumer<? super InventoryCanvas> setup) {
+        this(kind, title, setup, ScreenOptions.DEFAULT);
+    }
+
+    /// Builds a screen of `kind` step by step, options included.
+    ///
+    /// ```java
+    /// InventoryScreen rules = InventoryScreen.builder(MenuKind.chest(3))
+    ///         .title(Component.text("Accept the rules"))
+    ///         .closable(false)
+    ///         .setup(ui -> ui.slot(13, Item.of(accept).with(Item.onClick(click -> ui.close()))))
+    ///         .build();
+    /// ```
+    public static @NotNull Builder builder(@NotNull MenuKind<?> kind) {
+        return new Builder(kind);
     }
 
     /// A chest-style screen with `rows` rows of 9 slots.
@@ -85,8 +110,82 @@ public record InventoryScreen(@NotNull MenuKind<?> kind, @NotNull Component titl
         return new InventoryScreen(kind, title, ui -> setup.accept(ui, ui.controls(kind)));
     }
 
+    /// This screen with `changed` options.
+    public @NotNull InventoryScreen options(@NotNull ScreenOptions changed) {
+        return new InventoryScreen(kind, title, setup, changed);
+    }
+
+    /// A builder starting from this screen.
+    public @NotNull Builder toBuilder() {
+        Builder builder = new Builder(kind).title(title).setup(setup);
+        builder.options = options;
+        return builder;
+    }
+
     @Override
     public void open(@NotNull Player viewer) {
         AphroditeProvider.get().screens().open(this, viewer);
+    }
+
+    /// Builds an [InventoryScreen]. Not thread-safe; the built screen is.
+    public static final class Builder {
+
+        private final @NotNull MenuKind<?> kind;
+        private @NotNull Component title = Component.empty();
+        private @NotNull Consumer<? super InventoryCanvas> setup = ui -> {
+        };
+        private @NotNull ScreenOptions options = ScreenOptions.DEFAULT;
+
+        private Builder(@NotNull MenuKind<?> kind) {
+            this.kind = Objects.requireNonNull(kind, "kind");
+        }
+
+        public @NotNull Builder title(@NotNull Component title) {
+            this.title = Objects.requireNonNull(title, "title");
+            return this;
+        }
+
+        /// What fills the screen, once per viewer.
+        public @NotNull Builder setup(@NotNull Consumer<? super InventoryCanvas> setup) {
+            this.setup = Objects.requireNonNull(setup, "setup");
+            return this;
+        }
+
+        /// What fills the screen, once per viewer, with **the window's controls**.
+        ///
+        /// @throws IllegalArgumentException if `controls` is not this builder's kind
+        public <M extends MenuControls> @NotNull Builder setup(@NotNull MenuKind<M> controls,
+                @NotNull BiConsumer<? super InventoryCanvas, ? super M> setup) {
+            Objects.requireNonNull(controls, "controls");
+            Objects.requireNonNull(setup, "setup");
+            if (controls != kind) {
+                throw new IllegalArgumentException("This builder makes a " + kind.name() + ", not a "
+                        + controls.name());
+            }
+            this.setup = ui -> setup.accept(ui, ui.controls(controls));
+            return this;
+        }
+
+        /// Holds the screen's effects back while another screen is pushed over it. **By default they keep running.**
+        public @NotNull Builder freezeWhilePaused() {
+            options = options.freezeWhilePaused();
+            return this;
+        }
+
+        /// Whether the player can close the screen themselves at first. Buttons and signals can still close it.
+        public @NotNull Builder closable(boolean playerCanClose) {
+            options = options.closable(playerCanClose);
+            return this;
+        }
+
+        /// Makes a lock also hold when another plugin closes the screen or opens something else over it.
+        public @NotNull Builder strictLock() {
+            options = options.strict();
+            return this;
+        }
+
+        public @NotNull InventoryScreen build() {
+            return new InventoryScreen(kind, title, setup, options);
+        }
     }
 }

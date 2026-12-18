@@ -5,3 +5,7 @@ api-version: '${apiVersion}'
 folia-supported: true
 softdepend:
   - packetevents
+permissions:
+  aphrodite.bypass.lock:
+    description: Lets players close Aphrodite screens that are locked
+    default: false

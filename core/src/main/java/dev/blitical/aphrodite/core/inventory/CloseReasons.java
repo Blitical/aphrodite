@@ -1,6 +1,6 @@
 package dev.blitical.aphrodite.core.inventory;
 
-import dev.blitical.aphrodite.event.CloseReason;
+import dev.blitical.aphrodite.event.lifecycle.CloseReason;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.jetbrains.annotations.NotNull;
 

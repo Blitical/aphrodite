@@ -1,4 +1,4 @@
-package dev.blitical.aphrodite.event;
+package dev.blitical.aphrodite.event.lifecycle;
 
 /// **Why a screen closed**, as told by [ScreenCloseEvent#reason()].
 public enum CloseReason {

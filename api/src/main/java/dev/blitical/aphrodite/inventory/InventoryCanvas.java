@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.inventory;
 
 import dev.blitical.aphrodite.element.Element;
+import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.layout.Canvas;
@@ -16,7 +17,7 @@ import org.jetbrains.annotations.NotNull;
 ///   Bukkit's.
 /// - **The setup runs once per viewer**, so state created on it belongs to that viewer. Signals created outside the
 ///   setup are shared by every viewer.
-public interface InventoryCanvas extends Canvas<ItemCell> {
+public interface InventoryCanvas extends Canvas<ItemCell>, ScreenNavigator {
 
     /// Which window this screen shows.
     @NotNull MenuKind<?> kind();
@@ -70,6 +71,34 @@ public interface InventoryCanvas extends Canvas<ItemCell> {
     ///
     /// @throws IllegalStateException if called from another thread
     void title(@NotNull Signal<Component> title);
+
+    /// Whether the player can close this screen themselves. **Not closable?** Escape opens it again right away, and
+    /// the screen hears a [dev.blitical.aphrodite.event.lifecycle.ScreenCloseBlockedEvent].
+    ///
+    /// - [#close()], [#back()] and other navigation always work, so buttons can still close it.
+    /// - Leaving the server, dying, teleporting and shutting down always close it.
+    /// - Players with the `aphrodite.bypass.lock` permission can always close it.
+    /// - Calling it again replaces the previous signal. It starts as the screen's
+    ///   [options](dev.blitical.aphrodite.inventory.flow.ScreenOptions#closable()) say.
+    ///
+    /// ```java
+    /// ui.closable(ui.computed(() -> accepted.get()));
+    /// ```
+    ///
+    /// @throws IllegalStateException if called from another thread
+    void closable(@NotNull Signal<Boolean> closable);
+
+    /// Like [#closable(Signal)], fixed.
+    ///
+    /// @throws IllegalStateException if called from another thread
+    default void closable(boolean closable) {
+        closable(Signal.constant(closable));
+    }
+
+    /// Closes this screen **as soon as `condition` is `true`**, like when a countdown ends.
+    ///
+    /// @throws IllegalStateException if called from another thread
+    void closeWhen(@NotNull Signal<Boolean> condition);
 
     /// Closes this screen for its viewer.
     ///

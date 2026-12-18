@@ -32,18 +32,17 @@ public final class PaperScreens implements Screens, ScreenRouter {
 
     private final @NotNull Plugin host;
     private final @NotNull Reactive reactive;
-    private final @NotNull EventInterest interest;
-    private final @NotNull PacketFeatures packets;
     private final @NotNull ScreenGuard<InventorySession> guard = new ScreenGuard<>();
     private final @NotNull SessionIndex index = new SessionIndex();
     private final @NotNull Listener listener = new InventoryListener(guard, index);
+    private final @NotNull SessionEnvironment environment;
 
     public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive, @NotNull EventInterest interest,
             @NotNull PacketFeatures packets) {
         this.host = Objects.requireNonNull(host, "host");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
-        this.interest = Objects.requireNonNull(interest, "interest");
-        this.packets = Objects.requireNonNull(packets, "packets");
+        this.environment = new SessionEnvironment(reactive, interest, packets, WALL_CLOCK_TICKS, guard, index,
+                host.getLogger());
     }
 
     /// The listener that routes inventory events. Register it once with the host plugin.
@@ -62,14 +61,14 @@ public final class PaperScreens implements Screens, ScreenRouter {
 
         Domain domain = reactive.domain(viewer);
         if (domain.isOwnerThread() && !isHandlingEvent(viewer)) {
-            InventorySession.open(reactive, interest, packets, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+            InventorySession.open(environment, screen, viewer, null, null);
             return;
         }
 
         // Opening a window while the game handles an event of the current one is unsafe, so that waits a tick.
         Runnable opening = () -> {
             try {
-                InventorySession.open(reactive, interest, packets, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+                InventorySession.open(environment, screen, viewer, null, null);
             } catch (RuntimeException exception) {
                 host.getLogger().log(Level.SEVERE, "Could not open a screen for " + viewer.getName(), exception);
             }
@@ -118,7 +117,7 @@ public final class PaperScreens implements Screens, ScreenRouter {
     /// - Each window is **emptied before it closes**, so nothing rendered is handed to the player, even when the
     ///   close listener no longer runs because the host is already disabled.
     /// - **Viewers this thread owns** are closed right away, which is always true on Paper. Their screens hear the
-    ///   [dev.blitical.aphrodite.event.CloseReason#SHUTDOWN] close before Aphrodite's scopes are disposed.
+    ///   [dev.blitical.aphrodite.event.lifecycle.CloseReason#SHUTDOWN] close before Aphrodite's scopes are disposed.
     /// - **Other viewers, host still enabled** (Folia): each screen is closed on its viewer's own scheduler. A viewer
     ///   removed first counts as closed. Their scopes may be disposed first, so they may not hear the close.
     /// - **Other viewers, host already disabled:** schedulers refuse tasks, so they are skipped and logged, and their

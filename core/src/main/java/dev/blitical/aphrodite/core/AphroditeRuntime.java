@@ -4,17 +4,20 @@ import dev.blitical.aphrodite.Aphrodite;
 import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.core.event.bridge.EventHub;
 import dev.blitical.aphrodite.core.inventory.PaperScreens;
+import dev.blitical.aphrodite.core.inventory.flow.CloseLock;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.core.platform.BootBanner;
 import dev.blitical.aphrodite.core.platform.PacketEventsProbe;
 import dev.blitical.aphrodite.core.reactive.paper.PaperReactive;
-import org.bukkit.event.HandlerList;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.plugin.ServicePriority;
-import org.jetbrains.annotations.NotNull;
-
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.bukkit.event.HandlerList;
+import org.bukkit.permissions.Permission;
+import org.bukkit.permissions.PermissionDefault;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
+import org.bukkit.plugin.ServicePriority;
+import org.jetbrains.annotations.NotNull;
 
 /// Starts and stops Aphrodite **inside your own plugin** (the shaded setup).
 ///
@@ -55,8 +58,17 @@ public final class AphroditeRuntime implements AutoCloseable {
         AphroditeProvider.register(aphrodite);
         host.getServer().getServicesManager().register(Aphrodite.class, aphrodite, host, ServicePriority.Normal);
         host.getServer().getPluginManager().registerEvents(screens.listener(), host);
+        registerPermissions(host.getServer().getPluginManager());
         BootBanner.print(host, (System.nanoTime() - started) / 1_000_000, packetEvents.state());
         return new AphroditeRuntime(aphrodite, reactive, screens, events, packets);
+    }
+
+    /// Declares Aphrodite's permissions **as off for everyone, operators included**, unless a plugin declared them.
+    private static void registerPermissions(@NotNull PluginManager plugins) {
+        if (plugins.getPermission(CloseLock.BYPASS_PERMISSION) == null) {
+            plugins.addPermission(new Permission(CloseLock.BYPASS_PERMISSION,
+                    "Lets players close Aphrodite screens that are locked", PermissionDefault.FALSE));
+        }
     }
 
     public @NotNull Aphrodite aphrodite() {

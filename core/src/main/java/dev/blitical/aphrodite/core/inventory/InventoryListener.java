@@ -101,11 +101,14 @@ final class InventoryListener implements Listener {
     public void onClose(@NotNull InventoryCloseEvent event) {
         if (index.find(event.getPlayer(), event.getView()) instanceof InventorySession session
                 && !session.isReopening()) {
+            boolean ended = true;
             try {
-                session.handleClose(CloseReasons.of(event.getReason()));
+                ended = session.handleClose(CloseReasons.of(event.getReason()));
             } finally {
-                index.remove(session);
-                guard.release(session);
+                if (ended) {
+                    index.remove(session);
+                    guard.release(session);
+                }
             }
         }
     }

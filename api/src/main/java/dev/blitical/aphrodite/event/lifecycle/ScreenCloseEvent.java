@@ -1,5 +1,6 @@
-package dev.blitical.aphrodite.event;
+package dev.blitical.aphrodite.event.lifecycle;
 
+import dev.blitical.aphrodite.event.ViewerEvent;
 import java.util.Objects;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;

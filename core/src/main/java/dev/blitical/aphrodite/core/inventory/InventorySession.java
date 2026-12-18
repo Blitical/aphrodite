@@ -3,22 +3,29 @@ package dev.blitical.aphrodite.core.inventory;
 import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.event.Dispatch;
-import dev.blitical.aphrodite.core.event.EventInterest;
+import dev.blitical.aphrodite.core.inventory.flow.CloseLock;
 import dev.blitical.aphrodite.core.inventory.menu.MenuContext;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupport;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupports;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.core.packet.PacketHooks;
+import dev.blitical.aphrodite.core.reactive.ReactiveScope;
+import dev.blitical.aphrodite.core.reactive.graph.PauseGate;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
 import dev.blitical.aphrodite.core.render.RenderRecord;
 import dev.blitical.aphrodite.core.render.RenderRegistry;
-import dev.blitical.aphrodite.event.CloseReason;
-import dev.blitical.aphrodite.event.ScreenCloseEvent;
 import dev.blitical.aphrodite.event.Target;
+import dev.blitical.aphrodite.event.lifecycle.CloseReason;
+import dev.blitical.aphrodite.event.lifecycle.ScreenCloseBlockedEvent;
+import dev.blitical.aphrodite.event.lifecycle.ScreenCloseEvent;
+import dev.blitical.aphrodite.event.lifecycle.ScreenPauseEvent;
+import dev.blitical.aphrodite.event.lifecycle.ScreenResumeEvent;
 import dev.blitical.aphrodite.inventory.ClickArea;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.ItemIds;
+import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
+import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.reactive.MutableSignal;
@@ -30,13 +37,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
-import java.util.function.LongSupplier;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
@@ -54,12 +61,23 @@ import org.jetbrains.annotations.Nullable;
 /// - **Closing and reopening wait for the next tick inside the game's inventory events**, where changing the open
 ///   window is unsafe. Elsewhere they happen right away.
 /// - Every method runs on the viewer's own thread, where Paper and Folia deliver inventory events.
+/// - **A pushed screen pauses the one below**: its window closes, but its scope lives on until the player comes back
+///   or the stack ends. See [SessionNavigator].
+/// - **A locked screen opens again** on the next tick when the player closes it. See [CloseLock].
 final class InventorySession implements MenuContext {
 
     private static final long RETIRE_WINDOW_TICKS = 100;
 
     private final @NotNull Player viewer;
+    private final @NotNull SessionEnvironment environment;
     private final @NotNull Scope scope;
+    private final @Nullable PauseGate gate;
+    private final @Nullable InventorySession parent;
+    private final @Nullable Consumer<Object> resultSink;
+    private final int depth;
+    private final @NotNull ScreenOptions options;
+    private final @NotNull CloseLock lock;
+    private final @NotNull SessionNavigator navigator;
     private final @NotNull MenuKind<?> kind;
     private final @NotNull CanvasSession<ItemCell> canvas;
     private final @NotNull RenderRegistry registry;
@@ -80,36 +98,55 @@ final class InventorySession implements MenuContext {
     private @Nullable CloseReason ownCloseReason;
     private boolean reopenWanted;
     private boolean reopenScheduled;
+    private boolean pausing;
+    private boolean paused;
+    private boolean relocking;
+    private boolean handingOff;
 
-    private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull EventInterest interest,
-            @NotNull PacketFeatures packets, @NotNull InventoryScreen screen, @NotNull LongSupplier clock) {
+    private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull SessionEnvironment environment,
+            @NotNull InventoryScreen screen, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
-        this.packets = Objects.requireNonNull(packets, "packets");
+        this.environment = Objects.requireNonNull(environment, "environment");
+        this.packets = environment.packets();
         this.scope = Objects.requireNonNull(scope, "scope");
+        this.gate = scope instanceof ReactiveScope reactiveScope ? reactiveScope.gate() : null;
+        this.parent = parent;
+        this.resultSink = resultSink;
+        this.depth = parent == null ? 0 : parent.depth + 1;
+        this.options = screen.options();
+        this.lock = new CloseLock(scope, options, environment.clock());
+        this.navigator = new SessionNavigator(this);
         this.kind = screen.kind();
         this.size = kind.size();
         this.shownTitle = screen.title();
         this.wantedTitle = shownTitle;
-        this.canvas = new CanvasSession<>(scope, viewer, ItemCellTransparency.INSTANCE, interest, kind.columns(),
-                kind.rows());
-        this.registry = new RenderRegistry(size, clock, RETIRE_WINDOW_TICKS);
+        this.canvas = new CanvasSession<>(scope, viewer, ItemCellTransparency.INSTANCE, environment.interest(),
+                kind.columns(), kind.rows());
+        this.registry = new RenderRegistry(size, environment.clock(), RETIRE_WINDOW_TICKS);
         this.titleSource = scope.signal(Signal.constant(shownTitle));
 
         MenuSupport support = MenuSupports.of(kind);
         this.window = new MenuWindow(viewer, scope, kind, support);
         this.liveSlots = new WindowSlot[size];
         this.controls = support.createControls(this);
+        scope.provide(ScreenNavigator.KEY, navigator);
     }
 
     /// Builds the session, runs the setup and opens the window. **Viewer's thread only.**
     ///
-    /// If the setup throws, or another plugin cancels the opening, the session's scope is closed.
-    static void open(@NotNull Reactive reactive, @NotNull EventInterest interest, @NotNull PacketFeatures packets,
-            @NotNull InventoryScreen screen, @NotNull Player viewer, @NotNull LongSupplier clock,
-            @NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index) {
+    /// - If the setup throws, or another plugin cancels the opening, the session's scope is closed.
+    /// - With a `parent`, the parent's window closing for this one **pauses** the parent instead of closing it.
+    ///
+    /// @param resultSink takes what this screen [finishes](SessionNavigator#finish(Object)) with, or null
+    /// @return whether the window opened
+    static boolean open(@NotNull SessionEnvironment environment, @NotNull InventoryScreen screen,
+            @NotNull Player viewer, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
+        Reactive reactive = environment.reactive();
+        ScreenGuard<InventorySession> guard = environment.guard();
+        SessionIndex index = environment.index();
         Scope scope = reactive.rootScope(reactive.domain(viewer));
         try {
-            InventorySession session = new InventorySession(viewer, scope, interest, packets, screen, clock);
+            InventorySession session = new InventorySession(viewer, scope, environment, screen, parent, resultSink);
             guard.track(session);
             scope.onCleanup(() -> {
                 // While shutting down, the session stays findable until its window really closed.
@@ -131,18 +168,28 @@ final class InventorySession implements MenuContext {
             }
 
             index.opening(session);
-            viewer.openInventory(session.window.current());
+            if (parent != null) {
+                parent.pausing = true;
+            }
+            try {
+                viewer.openInventory(session.window.current());
+            } finally {
+                if (parent != null) {
+                    parent.pausing = false;
+                }
+            }
             if (!session.window.isShowing()) {
                 index.remove(session);
                 session.window.clear();
                 scope.close();
-                return;
+                return false;
             }
             session.opened = true;
             index.put(session);
             if (!session.wantedTitle.equals(session.shownTitle)) {
                 session.requestReopen();
             }
+            return true;
         } catch (RuntimeException exception) {
             scope.close();
             throw exception;
@@ -207,6 +254,101 @@ final class InventorySession implements MenuContext {
         return kind;
     }
 
+    @NotNull SessionEnvironment environment() {
+        return environment;
+    }
+
+    @NotNull SessionNavigator navigator() {
+        return navigator;
+    }
+
+    @Nullable InventorySession parent() {
+        return parent;
+    }
+
+    @Nullable Consumer<Object> resultSink() {
+        return resultSink;
+    }
+
+    int depth() {
+        return depth;
+    }
+
+    boolean isClosed() {
+        return scope.isClosed() || closing;
+    }
+
+    void closable(@NotNull Signal<Boolean> closable) {
+        lock.closable(closable);
+    }
+
+    void closeWhen(@NotNull Signal<Boolean> condition) {
+        Objects.requireNonNull(condition, "condition");
+        scope.effect(() -> {
+            if (condition.get()) {
+                scope.untracked(this::close);
+            }
+        });
+    }
+
+    /// Runs `action` now, or on the next tick inside an event of this window, where changing windows is unsafe.
+    void whenSafe(@NotNull Runnable action) {
+        if (dispatching > 0 || !opened) {
+            scope.domain().executeLater(1, () -> {
+                if (!isClosed()) {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
+    }
+
+    /// Runs `action`, during which this screen's window closing counts as [CloseReason#SCREEN] and **leaves the
+    /// screens below alone**, because navigation moves on from it.
+    void handOff(@NotNull Runnable action) {
+        handingOff = true;
+        ownCloseReason = CloseReason.SCREEN;
+        try {
+            action.run();
+        } finally {
+            handingOff = false;
+            ownCloseReason = null;
+        }
+    }
+
+    /// Brings this paused screen back over whatever the viewer looks at, with the same items and state.
+    ///
+    /// @return whether it shows again. If another plugin refused it, it closed.
+    boolean resume() {
+        if (isClosed() || !paused) {
+            return false;
+        }
+        paused = false;
+        if (gate != null) {
+            gate.resume();
+        }
+        SessionIndex index = environment.index();
+        index.opening(this);
+        shownTitle = wantedTitle;
+        if (!window.reopen(shownTitle)) {
+            index.remove(this);
+            finishClose(CloseReason.PLUGIN);
+            return false;
+        }
+        index.put(this);
+        dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenResumeEvent(viewer), viewer)));
+        return true;
+    }
+
+    /// Ends this paused screen without touching the screens below, because navigation skips past it.
+    void endPaused() {
+        if (paused && !isClosed()) {
+            handingOff = true;
+            finishClose(CloseReason.SCREEN);
+        }
+    }
+
     @Nullable MenuControls controls() {
         return controls;
     }
@@ -246,7 +388,7 @@ final class InventorySession implements MenuContext {
     }
 
     void close() {
-        if (isClosed() || closing) {
+        if (isClosed()) {
             return;
         }
         if (dispatching > 0 || !opened) {
@@ -303,19 +445,40 @@ final class InventorySession implements MenuContext {
         }
     }
 
-    /// Tells the screen it is closing, empties the window so it gives nothing back, then closes the scope.
+    /// Handles the window closing: the screen **pauses** for a pushed screen, **opens again** if it is locked, or
+    /// ends. Either way the window is emptied, so it gives nothing back.
     ///
     /// A session whose scope already ended, like during shutdown, still empties its window.
-    void handleClose(@NotNull CloseReason reason) {
+    ///
+    /// @return whether the session ended, so it can be forgotten
+    boolean handleClose(@NotNull CloseReason reason) {
         if (isReopening()) {
-            return;
+            return false;
         }
-        if (closing || isClosed()) {
+        if (isClosed()) {
             window.clear();
-            return;
+            return true;
         }
+        if (pausing) {
+            pause();
+            return false;
+        }
+
         CloseReason own = ownCloseReason;
-        finishClose(own != null && reason == CloseReason.PLUGIN ? own : reason);
+        CloseReason actual = own != null ? own : reason;
+        if (lock.holds(actual, viewer)) {
+            window.clear();
+            dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseBlockedEvent(viewer, actual), viewer)));
+            if (lock.tryReopen()) {
+                relocking = true;
+                scope.domain().executeLater(1, this::relock);
+                return false;
+            }
+            environment.logger().warning("The locked screen of " + viewer.getName()
+                    + " was closed too often too quickly, so it stays closed");
+        }
+        finishClose(actual);
+        return true;
     }
 
     /// Empties and closes the window if the viewer still looks at it, then ends the session. **For shutdown**, where
@@ -325,7 +488,7 @@ final class InventorySession implements MenuContext {
             window.clear();
             closeWindow(CloseReason.SHUTDOWN);
         }
-        if (!closing && !isClosed()) {
+        if (!isClosed()) {
             finishClose(CloseReason.SHUTDOWN);
         }
         window.clear();
@@ -378,7 +541,10 @@ final class InventorySession implements MenuContext {
         }
     }
 
+    /// Ends the session. A screen on top of a stack that closes for any reason but navigation **ends the screens below
+    /// too**, top first.
     private void finishClose(@NotNull CloseReason reason) {
+        boolean endsStack = !handingOff && !paused;
         closing = true;
         try {
             dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseEvent(viewer, reason), viewer)));
@@ -388,6 +554,52 @@ final class InventorySession implements MenuContext {
             } finally {
                 scope.close();
             }
+        }
+        InventorySession below = parent;
+        if (endsStack && below != null && !below.isClosed()) {
+            below.endStack(reason);
+        }
+    }
+
+    private void endStack(@NotNull CloseReason reason) {
+        paused = false;
+        finishClose(reason);
+    }
+
+    private void pause() {
+        paused = true;
+        window.clear();
+        dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenPauseEvent(viewer), viewer)));
+        if (gate != null && options.freezesWhilePaused()) {
+            gate.pause();
+        }
+    }
+
+    /// Opens the locked window again, unless the viewer left, died, or another plugin opened something meanwhile
+    /// without a strict lock.
+    private void relock() {
+        relocking = false;
+        if (isClosed()) {
+            return;
+        }
+        if (!viewer.isOnline() || viewer.isDead()) {
+            finishClose(viewer.isOnline() ? CloseReason.DEATH : CloseReason.DISCONNECT);
+            return;
+        }
+        InventoryType open = viewer.getOpenInventory().getType();
+        if (open != InventoryType.CRAFTING && open != InventoryType.CREATIVE && !options.strictLock()) {
+            finishClose(CloseReason.OPENED_OTHER);
+            return;
+        }
+
+        SessionIndex index = environment.index();
+        index.opening(this);
+        shownTitle = wantedTitle;
+        if (window.reopen(shownTitle)) {
+            index.put(this);
+        } else {
+            index.remove(this);
+            finishClose(CloseReason.PLUGIN);
         }
     }
 
@@ -403,8 +615,13 @@ final class InventorySession implements MenuContext {
 
     private void closeNow() {
         closeScheduled = false;
-        if (!isClosed() && !closing && window.isShowing()) {
+        if (isClosed()) {
+            return;
+        }
+        if (window.isShowing()) {
             closeWindow(CloseReason.SCREEN);
+        } else if (paused || relocking) {
+            finishClose(CloseReason.SCREEN);
         }
     }
 
@@ -440,7 +657,7 @@ final class InventorySession implements MenuContext {
     private void reopenNow() {
         reopenScheduled = false;
         boolean retitled = !wantedTitle.equals(shownTitle);
-        if (isClosed() || closing || (!retitled && !reopenWanted) || !window.isShowing()) {
+        if (isClosed() || (!retitled && !reopenWanted) || !window.isShowing()) {
             return;
         }
 
@@ -472,9 +689,6 @@ final class InventorySession implements MenuContext {
         return record == null || record.isRetired();
     }
 
-    private boolean isClosed() {
-        return scope.isClosed();
-    }
 
     private int resolve(@NotNull Target target) {
         return switch (target) {

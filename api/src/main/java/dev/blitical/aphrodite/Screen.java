@@ -7,7 +7,7 @@ import org.jetbrains.annotations.NotNull;
 ///
 /// - A screen is a reusable description. **Create it once, open it for as many players as you like.**
 /// - Each open runs the screen's setup for that viewer, so state created there belongs to them.
-/// - Every screen tells its elements it is closing with a [dev.blitical.aphrodite.event.ScreenCloseEvent].
+/// - Every screen tells its elements it is closing with a [dev.blitical.aphrodite.event.lifecycle.ScreenCloseEvent].
 public interface Screen {
 
     /// Opens this screen for `viewer`. **Any thread:** opening always happens on the viewer's own thread.
