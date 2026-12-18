@@ -117,11 +117,12 @@ public final class PaperScreens implements Screens, ScreenRouter {
     ///
     /// - Each window is **emptied before it closes**, so nothing rendered is handed to the player, even when the
     ///   close listener no longer runs because the host is already disabled.
-    /// - **Host still enabled** (a shaded plugin closing its runtime while running): each screen is closed on its
-    ///   viewer's own scheduler. A viewer removed first counts as closed.
-    /// - **Host already disabled:** schedulers refuse tasks, so a screen is closed directly when this thread owns its
-    ///   viewer, which is always true on Paper. On Folia other viewers are skipped and logged, and their screens stay
-    ///   guarded. Close the runtime before the host is disabled, if you can, to avoid that.
+    /// - **Viewers this thread owns** are closed right away, which is always true on Paper. Their screens hear the
+    ///   [dev.blitical.aphrodite.event.CloseReason#SHUTDOWN] close before Aphrodite's scopes are disposed.
+    /// - **Other viewers, host still enabled** (Folia): each screen is closed on its viewer's own scheduler. A viewer
+    ///   removed first counts as closed. Their scopes may be disposed first, so they may not hear the close.
+    /// - **Other viewers, host already disabled:** schedulers refuse tasks, so they are skipped and logged, and their
+    ///   screens stay guarded. Close the runtime before the host is disabled, if you can, to avoid that.
     public void shutdown(@NotNull Runnable allClosed) {
         guard.shutdown(this::close, (session, exception) -> host.getLogger().log(Level.WARNING,
                 "Could not close the screen of " + session.viewer().getName(), exception), allClosed);
@@ -129,13 +130,13 @@ public final class PaperScreens implements Screens, ScreenRouter {
 
     private void close(@NotNull InventorySession session) {
         Player viewer = session.viewer();
-        if (host.isEnabled()) {
+        if (host.getServer().isOwnedByCurrentRegion(viewer)) {
+            closeNow(session);
+        } else if (host.isEnabled()) {
             ScheduledTask task = viewer.getScheduler().run(host, ignored -> closeNow(session), () -> release(session));
             if (task == null) {
                 release(session);
             }
-        } else if (host.getServer().isOwnedByCurrentRegion(viewer)) {
-            closeNow(session);
         } else {
             host.getLogger().warning("Could not close the screen of " + viewer.getName()
                     + " during shutdown: its region is not owned by this thread");

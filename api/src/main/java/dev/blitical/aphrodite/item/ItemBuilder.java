@@ -39,7 +39,7 @@ import org.jetbrains.annotations.NotNull;
 /// ```
 public final class ItemBuilder {
 
-    private final @NotNull ItemStack item;
+    private @NotNull ItemStack item;
 
     private ItemBuilder(@NotNull ItemStack item) {
         this.item = item;
@@ -59,6 +59,11 @@ public final class ItemBuilder {
     /// A builder starting from **a copy of** `item`.
     public static @NotNull ItemBuilder from(@NotNull ItemStack item) {
         return new ItemBuilder(Objects.requireNonNull(item, "item").clone());
+    }
+
+    /// A builder taking over `item` itself, for items nobody else holds.
+    static @NotNull ItemBuilder adopt(@NotNull ItemStack item) {
+        return new ItemBuilder(item);
     }
 
     /// Replaces the name. **Not italic** unless `name` says so.
@@ -93,10 +98,17 @@ public final class ItemBuilder {
         return this;
     }
 
-    /// @throws IllegalArgumentException if `amount` is not between 1 and 99
+    /// Items that don't stack, like tools, get a bigger stack size, **except items that can be damaged**: the game
+    /// refuses stacks of those.
+    ///
+    /// @throws IllegalArgumentException if `amount` is not between 1 and 99, or more than a damageable item stacks to
     public @NotNull ItemBuilder amount(int amount) {
         if (amount < 1 || amount > 99) {
             throw new IllegalArgumentException("An item amount goes from 1 to 99, got " + amount);
+        }
+        boolean damageable = item.getData(DataComponentTypes.MAX_DAMAGE) != null;
+        if (damageable && amount > item.getMaxStackSize()) {
+            throw new IllegalArgumentException(item.getType() + " can be damaged, so it can't stack to " + amount);
         }
         if (amount > item.getMaxStackSize()) {
             item.setData(DataComponentTypes.MAX_STACK_SIZE, amount);
@@ -157,9 +169,13 @@ public final class ItemBuilder {
         return this;
     }
 
-    /// Changes the item in ways this builder doesn't cover. `editor` gets the builder's own item.
+    /// Changes the item in ways this builder doesn't cover. `editor` gets **a copy**, which the builder takes over
+    /// once `editor` returns, so keeping it changes nothing later.
     public @NotNull ItemBuilder edit(@NotNull Consumer<? super ItemStack> editor) {
-        Objects.requireNonNull(editor, "editor").accept(item);
+        Objects.requireNonNull(editor, "editor");
+        ItemStack working = item.clone();
+        editor.accept(working);
+        item = working.clone();
         return this;
     }
 

@@ -16,8 +16,10 @@ import org.jetbrains.annotations.NotNull;
 public final class Clicks {
 
     private static final @NotNull Predicate<InventoryClick> ANY = click -> true;
-    private static final @NotNull Predicate<InventoryClick> LEFT = click -> click.type().isLeftClick();
-    private static final @NotNull Predicate<InventoryClick> RIGHT = click -> click.type().isRightClick();
+    private static final @NotNull Predicate<InventoryClick> LEFT =
+            click -> click.type() == ClickType.LEFT || click.type() == ClickType.SHIFT_LEFT;
+    private static final @NotNull Predicate<InventoryClick> RIGHT =
+            click -> click.type() == ClickType.RIGHT || click.type() == ClickType.SHIFT_RIGHT;
     private static final @NotNull Predicate<InventoryClick> SHIFT = click -> click.type().isShiftClick();
     private static final @NotNull Predicate<InventoryClick> MIDDLE = click -> click.type() == ClickType.MIDDLE;
     private static final @NotNull Predicate<InventoryClick> DOUBLE = click -> click.type() == ClickType.DOUBLE_CLICK;
@@ -33,7 +35,7 @@ public final class Clicks {
         return ANY;
     }
 
-    /// Left clicks, **shift-left included**.
+    /// Left clicks, **shift-left included**. Double clicks and creative clicks aren't, unlike Paper's `isLeftClick`.
     public static @NotNull Predicate<InventoryClick> left() {
         return LEFT;
     }
