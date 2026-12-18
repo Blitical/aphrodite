@@ -1,6 +1,9 @@
 package dev.blitical.aphrodite.inventory.navigation;
 
+import dev.blitical.aphrodite.element.Element;
+import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.click.Feedback;
+import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
 import dev.blitical.aphrodite.layout.navigation.PageState;
 import dev.blitical.aphrodite.layout.navigation.ScrollDirection;
 import dev.blitical.aphrodite.layout.navigation.ScrollState;
@@ -81,6 +84,17 @@ public final class NavButtons {
         ItemStack chosen = selected.clone();
         return new NavButton(Signal.constant(true), () -> tabs.select(tab), null, unselected,
                 item -> tabs.isSelected(tab) ? chosen.clone() : item, null, true, Feedback.PAGE);
+    }
+
+    /// Goes back to the screen below, with [ScreenNavigator#back()]. **Hidden on a screen opened on its own.**
+    public static @NotNull Element<ItemCell> back(@NotNull ItemStack icon) {
+        Objects.requireNonNull(icon, "icon");
+        ItemStack shown = icon.clone();
+        return context -> {
+            ScreenNavigator navigator = ScreenNavigator.of(context);
+            return new NavButton(Signal.constant(navigator.canGoBack()), navigator::back, null, shown,
+                    UnaryOperator.identity(), null, true, Feedback.PAGE).render(context);
+        };
     }
 
     /// A button running `action` while `usable` is `true`, for moving through anything else.
