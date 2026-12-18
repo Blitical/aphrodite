@@ -185,8 +185,9 @@ final class InventoryListener implements Listener {
 
     @EventHandler
     public void onBeaconEffect(@NotNull PlayerChangeBeaconEffectEvent event) {
-        if (index.find(event.getPlayer()) != null) {
+        if (index.find(event.getPlayer()) instanceof InventorySession session) {
             event.setCancelled(true);
+            session.handleMenuEvent(event);
         }
     }
 

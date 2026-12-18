@@ -7,6 +7,8 @@ import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.inventory.menu.MenuContext;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupport;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupports;
+import dev.blitical.aphrodite.core.packet.PacketFeatures;
+import dev.blitical.aphrodite.core.packet.PacketHooks;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
 import dev.blitical.aphrodite.core.render.RenderRecord;
 import dev.blitical.aphrodite.core.render.RenderRegistry;
@@ -60,6 +62,7 @@ final class InventorySession implements MenuContext {
     private final @NotNull MenuKind<?> kind;
     private final @NotNull CanvasSession<ItemCell> canvas;
     private final @NotNull RenderRegistry registry;
+    private final @NotNull PacketFeatures packets;
     private final @NotNull MenuWindow window;
     private final @Nullable WindowSlot @NotNull [] liveSlots;
     private final @NotNull MutableSignal<Signal<Component>> titleSource;
@@ -77,8 +80,9 @@ final class InventorySession implements MenuContext {
     private boolean reopenScheduled;
 
     private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull EventInterest interest,
-            @NotNull InventoryScreen screen, @NotNull LongSupplier clock) {
+            @NotNull PacketFeatures packets, @NotNull InventoryScreen screen, @NotNull LongSupplier clock) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
+        this.packets = Objects.requireNonNull(packets, "packets");
         this.scope = Objects.requireNonNull(scope, "scope");
         this.kind = screen.kind();
         this.size = kind.size();
@@ -98,12 +102,12 @@ final class InventorySession implements MenuContext {
     /// Builds the session, runs the setup and opens the window. **Viewer's thread only.**
     ///
     /// If the setup throws, or another plugin cancels the opening, the session's scope is closed.
-    static void open(@NotNull Reactive reactive, @NotNull EventInterest interest, @NotNull InventoryScreen screen,
-            @NotNull Player viewer, @NotNull LongSupplier clock, @NotNull ScreenGuard<InventorySession> guard,
-            @NotNull SessionIndex index) {
+    static void open(@NotNull Reactive reactive, @NotNull EventInterest interest, @NotNull PacketFeatures packets,
+            @NotNull InventoryScreen screen, @NotNull Player viewer, @NotNull LongSupplier clock,
+            @NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index) {
         Scope scope = reactive.rootScope(reactive.domain(viewer));
         try {
-            InventorySession session = new InventorySession(viewer, scope, interest, screen, clock);
+            InventorySession session = new InventorySession(viewer, scope, interest, packets, screen, clock);
             guard.track(session);
             scope.onCleanup(() -> {
                 // While shutting down, the session stays findable until its window really closed.
@@ -186,8 +190,14 @@ final class InventorySession implements MenuContext {
         }
     }
 
-    @NotNull Player viewer() {
+    @Override
+    public @NotNull Player viewer() {
         return viewer;
+    }
+
+    @Override
+    public @NotNull PacketHooks packets() {
+        return packets.require();
     }
 
     @NotNull MenuKind<?> kind() {

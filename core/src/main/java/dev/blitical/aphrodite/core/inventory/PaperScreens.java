@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.inventory;
 
 import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.event.ScreenRouter;
+import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.event.Target;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.Screens;
@@ -31,14 +32,17 @@ public final class PaperScreens implements Screens, ScreenRouter {
     private final @NotNull Plugin host;
     private final @NotNull Reactive reactive;
     private final @NotNull EventInterest interest;
+    private final @NotNull PacketFeatures packets;
     private final @NotNull ScreenGuard<InventorySession> guard = new ScreenGuard<>();
     private final @NotNull SessionIndex index = new SessionIndex();
     private final @NotNull Listener listener = new InventoryListener(guard, index);
 
-    public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive, @NotNull EventInterest interest) {
+    public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive, @NotNull EventInterest interest,
+            @NotNull PacketFeatures packets) {
         this.host = Objects.requireNonNull(host, "host");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
         this.interest = Objects.requireNonNull(interest, "interest");
+        this.packets = Objects.requireNonNull(packets, "packets");
     }
 
     /// The listener that routes inventory events. Register it once with the host plugin.
@@ -57,14 +61,14 @@ public final class PaperScreens implements Screens, ScreenRouter {
 
         Domain domain = reactive.domain(viewer);
         if (domain.isOwnerThread() && !isHandlingEvent(viewer)) {
-            InventorySession.open(reactive, interest, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+            InventorySession.open(reactive, interest, packets, screen, viewer, WALL_CLOCK_TICKS, guard, index);
             return;
         }
 
         // Opening a window while the game handles an event of the current one is unsafe, so that waits a tick.
         Runnable opening = () -> {
             try {
-                InventorySession.open(reactive, interest, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+                InventorySession.open(reactive, interest, packets, screen, viewer, WALL_CLOCK_TICKS, guard, index);
             } catch (RuntimeException exception) {
                 host.getLogger().log(Level.SEVERE, "Could not open a screen for " + viewer.getName(), exception);
             }

@@ -9,9 +9,11 @@ import dev.blitical.aphrodite.inventory.menu.FurnaceMenu;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.inventory.menu.MenuSlots;
 import dev.blitical.aphrodite.reactive.MutableSignal;
+import dev.blitical.aphrodite.reactive.Signal;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
 /// Demos of the windows with fixed slots and progress bars.
@@ -37,6 +39,8 @@ final class WorkstationDemos {
                 new MenuDemo("Smithing table", Material.SMITHING_TABLE, smithingTable()),
                 new MenuDemo("Cartography table", Material.CARTOGRAPHY_TABLE, cartographyTable()),
                 new MenuDemo("Stonecutter", Material.STONECUTTER, stonecutter()),
+                new MenuDemo("Custom stonecutter (PacketEvents)", Material.STONECUTTER, customStonecutter()),
+                new MenuDemo("Stonecutter shop (PacketEvents)", Material.STONECUTTER, stonecutterShop()),
                 new MenuDemo("Loom", Material.LOOM, loom()));
     }
 
@@ -138,6 +142,52 @@ final class WorkstationDemos {
             ui.slot(MenuSlots.Stonecutter.INPUT, Item.of(named(Material.STONE, "Stone")));
             ui.slot(MenuSlots.Stonecutter.RESULT, Item.of(named(Material.CHISELED_STONE_BRICKS, "Result")));
             stonecutter.onSelect(recipe -> tell(ui, "Picked " + recipe.getKey()));
+        });
+    }
+
+    private static @NotNull InventoryScreen customStonecutter() {
+        List<ItemStack> upgrades = List.of(named(Material.IRON_SWORD, "Sharper blade"),
+                named(Material.IRON_PICKAXE, "Faster pickaxe"), named(Material.IRON_CHESTPLATE, "Tougher armor"),
+                named(Material.FEATHER, "Lighter boots"));
+        return InventoryScreen.of(MenuKind.STONECUTTER, Component.text("Pick an upgrade"), (ui, stonecutter) -> {
+            MutableSignal<Integer> picked = ui.signal(-1);
+            stonecutter.options(Signal.constant(upgrades));
+            stonecutter.onPick(picked::set);
+            ui.slot(MenuSlots.Stonecutter.INPUT, Item.of(named(Material.EMERALD, "Upgrade token")));
+            ui.slot(MenuSlots.Stonecutter.RESULT, Item.of(ui.computed(() -> picked.get() < 0
+                    ? named(Material.GRAY_DYE, "Pick an upgrade")
+                    : upgrades.get(picked.get())))
+                    .with(Item.onClick(click -> tell(ui, "Bought option " + picked.peek()))));
+        });
+    }
+
+    private static @NotNull InventoryScreen stonecutterShop() {
+        List<ItemStack> tokens = List.of(named(Material.EMERALD, "Weapon token (click to switch)"),
+                named(Material.DIAMOND, "Armor token (click to switch)"),
+                named(Material.GOLD_INGOT, "Tool token (click to switch)"));
+        List<List<ItemStack>> shelves = List.of(
+                List.of(named(Material.IRON_SWORD, "Iron sword"), named(Material.DIAMOND_SWORD, "Diamond sword"),
+                        named(Material.BOW, "Bow"), named(Material.CROSSBOW, "Crossbow"),
+                        named(Material.TRIDENT, "Trident")),
+                List.of(named(Material.IRON_HELMET, "Helmet"), named(Material.IRON_CHESTPLATE, "Chestplate"),
+                        named(Material.IRON_LEGGINGS, "Leggings"), named(Material.IRON_BOOTS, "Boots"),
+                        named(Material.SHIELD, "Shield"), named(Material.ELYTRA, "Elytra")),
+                List.of(named(Material.IRON_PICKAXE, "Pickaxe"), named(Material.IRON_AXE, "Axe"),
+                        named(Material.IRON_SHOVEL, "Shovel")));
+        return InventoryScreen.of(MenuKind.STONECUTTER, Component.text("Stonecutter shop"), (ui, stonecutter) -> {
+            MutableSignal<Integer> shelf = ui.signal(0);
+            MutableSignal<Integer> picked = ui.signal(-1);
+            stonecutter.options(ui.computed(() -> shelves.get(shelf.get())));
+            stonecutter.onPick(picked::set);
+            ui.slot(MenuSlots.Stonecutter.INPUT, Item.of(ui.computed(() -> tokens.get(shelf.get())))
+                    .with(Item.onClick(click -> {
+                        picked.set(-1);
+                        shelf.update(current -> (current + 1) % shelves.size());
+                    })));
+            ui.slot(MenuSlots.Stonecutter.RESULT, Item.of(ui.computed(() -> picked.get() < 0
+                    ? named(Material.GRAY_DYE, "Pick something")
+                    : shelves.get(shelf.get()).get(picked.get())))
+                    .with(Item.onClick(click -> tell(ui, "Bought option " + picked.peek()))));
         });
     }
 

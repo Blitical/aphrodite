@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.inventory.menu;
 
 import dev.blitical.aphrodite.inventory.menu.interactive.AnvilMenu;
+import dev.blitical.aphrodite.inventory.menu.interactive.BeaconMenu;
 import dev.blitical.aphrodite.inventory.menu.interactive.EnchantingMenu;
 import dev.blitical.aphrodite.inventory.menu.interactive.LecternMenu;
 import dev.blitical.aphrodite.inventory.menu.interactive.MerchantMenu;
@@ -85,8 +86,8 @@ public final class MenuKind<M> {
     /// A lectern showing **a book with pages to turn**, see [LecternMenu].
     public static final @NotNull MenuKind<LecternMenu> LECTERN = new MenuKind<>("lectern", 1, 1);
 
-    /// A beacon with its payment slot. Its effect buttons stay greyed out, because no real beacon powers them.
-    public static final @NotNull MenuKind<Void> BEACON = new MenuKind<>("beacon", 1, 1);
+    /// A beacon whose effect buttons pick upgrades, see [BeaconMenu].
+    public static final @NotNull MenuKind<BeaconMenu> BEACON = new MenuKind<>("beacon", 1, 1);
 
     private final @NotNull String name;
     private final int columns;

@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.core.inventory.menu;
 
 import dev.blitical.aphrodite.core.inventory.menu.interactive.PaperAnvilMenu;
+import dev.blitical.aphrodite.core.inventory.menu.interactive.PaperBeaconMenu;
 import dev.blitical.aphrodite.core.inventory.menu.interactive.PaperEnchantingMenu;
 import dev.blitical.aphrodite.core.inventory.menu.interactive.PaperLecternMenu;
 import dev.blitical.aphrodite.core.inventory.menu.interactive.PaperMerchantMenu;
@@ -71,7 +72,8 @@ public final class MenuSupports {
                     PaperMerchantMenu::new));
             supports.put(MenuKind.LECTERN, MenuSupport.controlled(MenuType.LECTERN, MenuSupport.NO_RESULT,
                     PaperLecternMenu::new));
-            supports.put(MenuKind.BEACON, MenuSupport.plain(MenuType.BEACON));
+            supports.put(MenuKind.BEACON, MenuSupport.controlled(MenuType.BEACON, MenuSupport.NO_RESULT,
+                    PaperBeaconMenu::new));
             return supports;
         }
 

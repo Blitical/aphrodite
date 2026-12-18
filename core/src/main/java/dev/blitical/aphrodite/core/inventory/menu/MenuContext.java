@@ -1,9 +1,11 @@
 package dev.blitical.aphrodite.core.inventory.menu;
 
+import dev.blitical.aphrodite.core.packet.PacketHooks;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Optional;
 import java.util.function.Consumer;
+import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.Merchant;
@@ -13,6 +15,14 @@ import org.jetbrains.annotations.NotNull;
 ///
 /// Everything runs on the viewer's own thread.
 public interface MenuContext {
+
+    /// The player looking at the screen.
+    @NotNull Player viewer();
+
+    /// What the screen can do with packets.
+    ///
+    /// @throws IllegalStateException if PacketEvents is missing, after logging it as severe
+    @NotNull PacketHooks packets();
 
     /// The screen's scope. Effects created on it stop when the screen closes.
     @NotNull Scope scope();
