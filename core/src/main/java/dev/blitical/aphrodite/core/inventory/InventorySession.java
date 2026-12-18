@@ -370,13 +370,36 @@ final class InventorySession implements MenuContext, InputHost {
             steppingOut = false;
         }
         awaitingInput = paused && !isClosed();
+        if (awaitingInput) {
+            environment.index().waiting(this);
+        }
         return awaitingInput;
     }
 
+    /// Shows the screen again, **unless the viewer looks at another window by now**: then it ends instead of
+    /// covering that window.
     @Override
     public void resumeAfterInput() {
+        if (!awaitingInput || isClosed()) {
+            return;
+        }
         awaitingInput = false;
+        environment.index().notWaiting(this);
+        InventoryType open = viewer.getOpenInventory().getType();
+        if (open != InventoryType.CRAFTING && open != InventoryType.CREATIVE) {
+            paused = false;
+            finishClose(CloseReason.OPENED_OTHER);
+            return;
+        }
         restore();
+    }
+
+    /// Ends this screen if it waits for typed text, because something took the viewer away from it, like a death or
+    /// another window opening.
+    ///
+    /// @return whether it ended
+    boolean endInput(@NotNull CloseReason reason) {
+        return awaitingInput && endWaiting(reason);
     }
 
     /// Runs `opening`, during which this screen's window closing for another one **pauses it quietly**.
@@ -544,19 +567,23 @@ final class InventorySession implements MenuContext, InputHost {
     void handleDrag(@NotNull InventoryDragEvent event) {
         InventoryView view = event.getView();
         Set<Integer> rawSlots = Set.copyOf(event.getRawSlots());
-        boolean touchesScreen = false;
+        List<Dispatch> touched = new ArrayList<>();
+        List<Integer> cells = new ArrayList<>();
         for (int rawSlot : rawSlots) {
             int windowSlot = window.windowSlot(view, rawSlot);
-            if (windowSlot < 0) {
-                continue;
+            if (windowSlot >= 0) {
+                touched.add(dragDispatch(event, rawSlots, rawSlot, windowSlot, cells));
             }
-            if (!touchesScreen) {
-                touchesScreen = true;
-                event.setCancelled(true);
-            }
-            if (!isClosed()) {
-                deliverDrag(event, rawSlots, rawSlot, windowSlot);
-            }
+        }
+        if (touched.isEmpty()) {
+            return;
+        }
+        event.setCancelled(true);
+        // Every target was found first, so a handler changing the screen can't redirect the rest of the drag.
+        for (int index = 0; index < touched.size() && !isClosed(); index++) {
+            Dispatch dispatch = touched.get(index);
+            int cell = cells.get(index);
+            dispatch(() -> canvas.dispatch(dispatch, cell));
         }
     }
 
@@ -651,17 +678,18 @@ final class InventorySession implements MenuContext, InputHost {
         handleMenuEvent(event);
     }
 
-    private void deliverDrag(@NotNull InventoryDragEvent event, @NotNull Set<Integer> rawSlots, int rawSlot,
-            int windowSlot) {
+    /// The dispatch of the drag over `rawSlot`, adding the cell it goes to onto `cells`.
+    private @NotNull Dispatch dragDispatch(@NotNull InventoryDragEvent event, @NotNull Set<Integer> rawSlots,
+            int rawSlot, int windowSlot, @NotNull List<Integer> cells) {
         long id = ItemIds.read(event.getView().getItem(rawSlot));
         Target target = id == ItemIds.NONE ? Target.slot(rawSlot) : Target.item(id);
         RenderRecord record = id == ItemIds.NONE ? null : registry.find(id);
         int cell = record != null && !record.isRetired() ? record.slot() : windowSlot;
+        cells.add(cell);
 
         Drag drag = new Drag(viewer, target, rawSlot, rawSlots, event.getType(), event.getNewItems().get(rawSlot),
                 event.getOldCursor());
-        Dispatch dispatch = new Dispatch(drag, null, viewer, target, false, liveSlot(cell));
-        dispatch(() -> canvas.dispatch(dispatch, cell));
+        return new Dispatch(drag, null, viewer, target, false, liveSlot(cell));
     }
 
     /// Hands a Paper event about this window to the menu controls.
@@ -704,7 +732,8 @@ final class InventorySession implements MenuContext, InputHost {
     ///
     /// Failing close handlers and cleanups are reported, and **never stop the screens below from ending**.
     private void finishClose(@NotNull CloseReason reason) {
-        boolean endsStack = !handingOff && !paused;
+        // A screen waiting for typed text is still the top one, even though it paused.
+        boolean endsStack = !handingOff && (!paused || awaitingInput);
         closing = true;
         environment.index().notWaiting(this);
         window.detach();

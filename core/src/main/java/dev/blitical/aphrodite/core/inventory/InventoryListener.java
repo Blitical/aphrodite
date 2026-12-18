@@ -18,9 +18,11 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.enchantment.EnchantItemEvent;
 import org.bukkit.event.enchantment.PrepareItemEnchantEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareGrindstoneEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
@@ -28,6 +30,7 @@ import org.bukkit.event.inventory.PrepareSmithingEvent;
 import org.bukkit.event.inventory.TradeSelectEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTakeLecternBookEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.InventoryView;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -132,11 +135,41 @@ final class InventoryListener implements Listener {
         }
     }
 
-    /// A locked screen waiting a tick to open again has no window the game could close, so it ends here.
+    /// A screen waiting for typed text has no window the game could close, so whatever would close one ends it here.
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onOpen(@NotNull InventoryOpenEvent event) {
+        endInputs(event.getPlayer(), CloseReason.OPENED_OTHER);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onDeath(@NotNull PlayerDeathEvent event) {
+        if (!event.isCancelled()) {
+            endInputs(event.getPlayer(), CloseReason.DEATH);
+        }
+    }
+
+    /// Only a world change ends it: the fake sign and the question belong to the world it was asked in.
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTeleport(@NotNull PlayerTeleportEvent event) {
+        if (!event.getFrom().getWorld().equals(event.getTo().getWorld())) {
+            endInputs(event.getPlayer(), CloseReason.TELEPORT);
+        }
+    }
+
+        /// A locked screen waiting a tick to open again has no window the game could close, so it ends here.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(@NotNull PlayerQuitEvent event) {
         for (InventorySession session : index.waitingFor(event.getPlayer())) {
             if (session.endWaiting(CloseReason.DISCONNECT)) {
+                index.remove(session);
+                guard.release(session);
+            }
+        }
+    }
+
+    private void endInputs(@NotNull HumanEntity player, @NotNull CloseReason reason) {
+        for (InventorySession session : index.waitingFor(player)) {
+            if (session.endInput(reason)) {
                 index.remove(session);
                 guard.release(session);
             }

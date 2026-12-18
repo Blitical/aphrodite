@@ -5,36 +5,36 @@ import dev.blitical.aphrodite.inventory.input.SignPrompt;
 import dev.blitical.aphrodite.inventory.input.TextInput;
 import dev.blitical.aphrodite.reactive.Domain;
 import dev.blitical.aphrodite.reactive.time.Timer;
-import io.papermc.paper.math.Position;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.bukkit.Location;
-import org.bukkit.block.sign.Side;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /// The [TextInput] of one screen. **One question at a time**; the screen pauses while it is open.
+///
+/// - The answer, the timeout, the caller cancelling the future and the screen ending all race to settle a
+///   question. [PendingInputs#claim] lets exactly one of them win.
+/// - Everything settles on the viewer's own thread.
 public final class SessionTextInput implements TextInput {
 
     private static final @NotNull PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
 
     private final @NotNull InputHost host;
     private final @NotNull PendingInputs pending;
+    private final @NotNull Set<CompletableFuture<?>> requested = new HashSet<>();
     private @Nullable Asking current;
+    private volatile boolean ended;
 
     public SessionTextInput(@NotNull InputHost host, @NotNull PendingInputs pending) {
         this.host = Objects.requireNonNull(host, "host");
         this.pending = Objects.requireNonNull(pending, "pending");
-        host.scope().onCleanup(() -> {
-            Asking asking = current;
-            if (asking != null) {
-                end(asking);
-                asking.future().cancel(false);
-            }
-        });
+        host.scope().onCleanup(this::endAll);
     }
 
     @Override
@@ -42,7 +42,7 @@ public final class SessionTextInput implements TextInput {
         Objects.requireNonNull(prompt, "prompt");
         ensureOwnerThread();
         CompletableFuture<List<String>> future = new CompletableFuture<>();
-        host.ask(() -> openSign(prompt, future), () -> future.cancel(false));
+        request(future, () -> openSign(prompt, future));
         return future;
     }
 
@@ -51,8 +51,21 @@ public final class SessionTextInput implements TextInput {
         Objects.requireNonNull(prompt, "prompt");
         ensureOwnerThread();
         CompletableFuture<String> future = new CompletableFuture<>();
-        host.ask(() -> openChat(prompt, future), () -> future.cancel(false));
+        request(future, () -> openChat(prompt, future));
         return future;
+    }
+
+    /// Opens the question once the screen may change windows. Until then the screen ending still cancels `future`.
+    private void request(@NotNull CompletableFuture<?> future, @NotNull Runnable open) {
+        requested.add(future);
+        host.ask(() -> {
+            if (requested.remove(future) && !future.isDone()) {
+                open.run();
+            }
+        }, () -> {
+            requested.remove(future);
+            future.cancel(false);
+        });
     }
 
     private void openSign(@NotNull SignPrompt prompt, @NotNull CompletableFuture<List<String>> future) {
@@ -61,15 +74,19 @@ public final class SessionTextInput implements TextInput {
             return;
         }
         Player viewer = host.viewer();
-        Location at = FakeSign.place(viewer, prompt);
+        FakeSign sign = FakeSign.place(viewer, prompt);
         Object token = new Object();
-        Waiting.Sign question = new Waiting.Sign(Position.block(at), lines -> answer(() -> {
-            if (finish(token)) {
+        Waiting.Sign question = new Waiting.Sign(sign.world().getUID(), sign.position(), lines -> onOwner(() -> {
+            if (finish(token) != null) {
                 future.complete(lines.stream().map(PLAIN::serialize).toList());
             }
         }));
-        start(new Asking(token, question, future, () -> FakeSign.restore(viewer, at)));
-        viewer.openVirtualSign(Position.block(at), Side.FRONT);
+        Timer timeout = host.scope().timeout(prompt.timeoutTicks(), () -> expire(token, question));
+        start(new Asking(token, question, future, () -> {
+            timeout.close();
+            sign.restore(viewer);
+        }));
+        sign.open(viewer);
     }
 
     private void openChat(@NotNull ChatPrompt prompt, @NotNull CompletableFuture<String> future) {
@@ -78,8 +95,8 @@ public final class SessionTextInput implements TextInput {
             return;
         }
         Object token = new Object();
-        Waiting.Chat question = new Waiting.Chat(message -> answer(() -> {
-            if (!finish(token)) {
+        Waiting.Chat question = new Waiting.Chat(message -> onOwner(() -> {
+            if (finish(token) == null) {
                 return;
             }
             String text = PLAIN.serialize(message);
@@ -90,46 +107,83 @@ public final class SessionTextInput implements TextInput {
                 future.complete(text);
             }
         }));
-        Timer timeout = host.scope().timeout(prompt.timeoutTicks(), () -> {
-            if (finish(token)) {
-                future.cancel(false);
-            }
-        });
+        Timer timeout = host.scope().timeout(prompt.timeoutTicks(), () -> expire(token, question));
         start(new Asking(token, question, future, timeout::close));
         host.viewer().sendMessage(prompt.message());
     }
 
     private void start(@NotNull Asking asking) {
         current = asking;
-        pending.start(host.viewer().getUniqueId(), asking.question());
+        pending.start(viewerId(), asking.question());
+        // Cancelling the future, or a timeout added to it, takes the question back too.
+        asking.future().whenComplete((result, error) -> {
+            if (asking.future().isCancelled() && !ended) {
+                onOwner(() -> {
+                    if (pending.claim(viewerId(), asking.question())) {
+                        finish(asking.token());
+                    }
+                });
+            }
+        });
+    }
+
+    private void expire(@NotNull Object token, @NotNull Waiting question) {
+        if (pending.claim(viewerId(), question)) {
+            Asking expired = finish(token);
+            if (expired != null) {
+                expired.future().cancel(false);
+            }
+        }
     }
 
     /// Ends the question `token` stands for and shows the screen again, so the future's callbacks see it showing.
     ///
-    /// @return whether that question was still open
-    private boolean finish(@NotNull Object token) {
+    /// @return the question, or null if it was settled already
+    private @Nullable Asking finish(@NotNull Object token) {
         Asking asking = current;
         if (asking == null || asking.token() != token) {
-            return false;
+            return null;
         }
         end(asking);
         host.resumeAfterInput();
-        return true;
+        return asking;
     }
 
     private void end(@NotNull Asking asking) {
         current = null;
-        pending.end(host.viewer().getUniqueId(), asking.question());
-        asking.cleanup().run();
+        pending.claim(viewerId(), asking.question());
+        try {
+            asking.cleanup().run();
+        } catch (RuntimeException exception) {
+            host.scope().domain().report(exception);
+        }
     }
 
-    private void answer(@NotNull Runnable task) {
+    /// Cancels everything still open, because the screen ended.
+    private void endAll() {
+        ended = true;
+        for (CompletableFuture<?> future : List.copyOf(requested)) {
+            future.cancel(false);
+        }
+        requested.clear();
+        Asking asking = current;
+        if (asking != null) {
+            end(asking);
+            asking.future().cancel(false);
+        }
+    }
+
+    private void onOwner(@NotNull Runnable task) {
         Domain domain = host.scope().domain();
         if (domain.isOwnerThread()) {
             task.run();
         } else {
             domain.execute(task);
         }
+    }
+
+    private @NotNull UUID viewerId() {
+        return host.viewer().getUniqueId();
     }
 
     private void ensureOwnerThread() {
@@ -141,5 +195,12 @@ public final class SessionTextInput implements TextInput {
     /// The open question. `token` tells its answer apart from the answers of earlier questions.
     private record Asking(@NotNull Object token, @NotNull Waiting question, @NotNull CompletableFuture<?> future,
             @NotNull Runnable cleanup) {
+
+        private Asking {
+            Objects.requireNonNull(token, "token");
+            Objects.requireNonNull(question, "question");
+            Objects.requireNonNull(future, "future");
+            Objects.requireNonNull(cleanup, "cleanup");
+        }
     }
 }

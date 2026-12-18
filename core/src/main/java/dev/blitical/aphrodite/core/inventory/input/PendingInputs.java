@@ -10,7 +10,9 @@ import org.jetbrains.annotations.NotNull;
 
 /// The questions players are answering right now, **at most one per player**. Any thread.
 ///
-/// The game's sign and chat events find the question here. **An answer is hidden** from the game and other players.
+/// - The game's sign and chat events find the question here, and **claim it**, so a timeout racing the answer
+///   can't drop it.
+/// - An answer is hidden from the game and other players.
 public final class PendingInputs {
 
     private final @NotNull Map<UUID, Waiting> waiting = new ConcurrentHashMap<>();
@@ -19,14 +21,18 @@ public final class PendingInputs {
         waiting.put(Objects.requireNonNull(player, "player"), Objects.requireNonNull(question, "question"));
     }
 
-    void end(@NotNull UUID player, @NotNull Waiting question) {
-        waiting.remove(player, question);
+    /// Claims `question` so nothing else answers it. **Only one claim wins**: the answer, the timeout or the end.
+    ///
+    /// @return whether this call claimed it
+    boolean claim(@NotNull UUID player, @NotNull Waiting question) {
+        return waiting.remove(player, question);
     }
 
     /// Takes the sign answer, if the player was asked with that sign.
     public void handleSign(@NotNull UncheckedSignChangeEvent event) {
         UUID player = event.getPlayer().getUniqueId();
-        if (waiting.get(player) instanceof Waiting.Sign sign && sign.isAt(event.getEditedBlockPosition())
+        if (waiting.get(player) instanceof Waiting.Sign sign
+                && sign.isAt(event.getPlayer().getWorld().getUID(), event.getEditedBlockPosition(), event.getSide())
                 && waiting.remove(player, sign)) {
             event.setCancelled(true);
             sign.answer().accept(event.lines());
