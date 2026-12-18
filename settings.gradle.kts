@@ -24,6 +24,7 @@ rootProject.name = "aphrodite"
 include(
     "api",
     "core",
+    "kotlin",
     "plugin",
     "testkit",
 )

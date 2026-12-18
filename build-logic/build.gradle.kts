@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(pluginMarker(libs.plugins.shadow))
+    implementation(pluginMarker(libs.plugins.kotlin.jvm))
 }
 
 fun pluginMarker(plugin: Provider<PluginDependency>): Provider<String> =
