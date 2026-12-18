@@ -21,8 +21,8 @@ import org.jetbrains.annotations.Nullable;
 
 /// - Options are sent as a recipe list **for the input item's type**, because the client only lists recipes whose
 ///   input matches. A new input type gets the list again.
-/// - The client only rebuilds its list when the input item's type changes, so after new options the input is
-///   **briefly emptied and put back**.
+/// - The client only rebuilds its list when it sees the input item's type change, so after new options or a new
+///   input type the input is **briefly emptied and put back**.
 /// - Button clicks are taken from the network and never reach the server, which would pick a real recipe instead.
 /// - Only the first [PacketHooks#MAX_STONECUTTER_OPTIONS] options are shown, because the client can't pick more.
 final class PaperStonecutterMenu implements StonecutterMenu {
@@ -89,37 +89,40 @@ final class PaperStonecutterMenu implements StonecutterMenu {
 
     private void show(@NotNull PacketHooks packets, @NotNull InventoryView view, @NotNull List<ItemStack> current) {
         shown = List.copyOf(current.subList(0, Math.min(current.size(), PacketHooks.MAX_STONECUTTER_OPTIONS)));
+        shownInput = null;
+        resend(packets, view);
+    }
+
+    /// The player puts a new input type in on their own screen first, so the client lists the old options for it
+    /// until it is rebuilt.
+    private void inputChanged(@NotNull PacketHooks packets) {
+        InventoryView view = context.view().peek().orElse(null);
+        if (shown == null || view == null) {
+            return;
+        }
+        if (typeOf(view.getTopInventory().getItem(MenuSlots.Stonecutter.INPUT)) != shownInput) {
+            resend(packets, view);
+        }
+    }
+
+    private void resend(@NotNull PacketHooks packets, @NotNull InventoryView view) {
+        List<ItemStack> current = shown;
         Inventory top = view.getTopInventory();
         ItemStack input = top.getItem(MenuSlots.Stonecutter.INPUT);
-        shownInput = typeOf(input);
-        if (shownInput == null || input == null) {
+        Material type = typeOf(input);
+        shownInput = type;
+        if (current == null || type == null || input == null) {
             return;
         }
 
-        packets.showStonecutterOptions(context.viewer(), shownInput, shown);
         Player viewer = context.viewer();
+        packets.showStonecutterOptions(viewer, type, current);
         if (viewer.getOpenInventory().getTopInventory().equals(top)) {
             top.setItem(MenuSlots.Stonecutter.INPUT, null);
             viewer.updateInventory();
             top.setItem(MenuSlots.Stonecutter.INPUT, input);
             viewer.updateInventory();
             context.restoreResult();
-        }
-    }
-
-    /// A new input type arrives at the client after the new list, so it lists the options without any help.
-    private void inputChanged(@NotNull PacketHooks packets) {
-        List<ItemStack> current = shown;
-        InventoryView view = context.view().peek().orElse(null);
-        if (current == null || view == null) {
-            return;
-        }
-        Material input = typeOf(view.getTopInventory().getItem(MenuSlots.Stonecutter.INPUT));
-        if (input != shownInput) {
-            shownInput = input;
-            if (input != null) {
-                packets.showStonecutterOptions(context.viewer(), input, current);
-            }
         }
     }
 
