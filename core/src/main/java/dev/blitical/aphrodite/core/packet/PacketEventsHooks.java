@@ -36,7 +36,7 @@ import org.jetbrains.annotations.Nullable;
 /// [PacketHooks] on PacketEvents. **Only load it once PacketEvents is usable.**
 ///
 /// - The recipes the server sends each player are **remembered**, so a replaced stonecutter list can be put back.
-///   Players whose recipes were sent before this started get everyone's recipes resent instead.
+///   Players already online when this starts get their recipes resent once, so they are remembered too.
 /// - Packets Aphrodite sends itself skip every listener, so they are never remembered as the real ones.
 /// - Each player's **open window** is remembered, so a button clicked in a window that was already replaced is left to
 ///   the server, which ignores it.
@@ -51,14 +51,23 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     PacketEventsHooks(@NotNull Plugin host) {
         this.host = Objects.requireNonNull(host, "host");
         this.listener = PacketEvents.getAPI().getEventManager().registerListener(new Listener());
+        if (!host.getServer().getOnlinePlayers().isEmpty()) {
+            host.getServer().getGlobalRegionScheduler().execute(host, () -> host.getServer().updateRecipes());
+        }
     }
 
     @Override
-    public void showStonecutterOptions(@NotNull Player viewer, @NotNull Material input,
+    public boolean showStonecutterOptions(@NotNull Player viewer, @NotNull Material input,
             @NotNull List<ItemStack> options) {
         User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        Recipes real = recipes.get(viewer.getUniqueId());
         if (user == null) {
-            return;
+            return false;
+        }
+        if (real == null) {
+            host.getLogger().warning("Can't show stonecutter options to " + viewer.getName()
+                    + ": their real recipes are unknown, so they couldn't be put back");
+            return false;
         }
 
         MappedEntitySet<ItemType> ingredient = new MappedEntitySet<>(
@@ -68,8 +77,8 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
             shown.add(new SingleInputOptionDisplay(ingredient,
                     new ItemStackSlotDisplay(SpigotConversionUtil.fromBukkitItemStack(option))));
         }
-        Recipes real = recipes.get(viewer.getUniqueId());
-        user.sendPacketSilently(new WrapperPlayServerDeclareRecipes(real == null ? Map.of() : real.itemSets(), shown));
+        user.sendPacketSilently(new WrapperPlayServerDeclareRecipes(real.itemSets(), shown));
+        return true;
     }
 
     @Override
@@ -78,8 +87,6 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
         User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
         if (real != null && user != null) {
             user.sendPacketSilently(new WrapperPlayServerDeclareRecipes(real.itemSets(), real.stonecutter()));
-        } else if (real == null && viewer.isOnline() && host.isEnabled()) {
-            host.getServer().getGlobalRegionScheduler().execute(host, () -> host.getServer().updateRecipes());
         }
     }
 

@@ -116,8 +116,8 @@ final class PaperStonecutterMenu implements StonecutterMenu {
         }
 
         Player viewer = context.viewer();
-        packets.showStonecutterOptions(viewer, type, current);
-        if (viewer.getOpenInventory().getTopInventory().equals(top)) {
+        if (packets.showStonecutterOptions(viewer, type, current)
+                && viewer.getOpenInventory().getTopInventory().equals(top)) {
             top.setItem(MenuSlots.Stonecutter.INPUT, null);
             viewer.updateInventory();
             top.setItem(MenuSlots.Stonecutter.INPUT, input);

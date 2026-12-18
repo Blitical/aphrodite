@@ -17,9 +17,11 @@ public interface PacketHooks {
 
     /// Sends `viewer` a stonecutter recipe list of only `options`, all for input items of type `input`. At most
     /// [#MAX_STONECUTTER_OPTIONS] are given. Viewer's thread only.
-    void showStonecutterOptions(@NotNull Player viewer, @NotNull Material input, @NotNull List<ItemStack> options);
+    ///
+    /// @return `false` if nothing was sent, like when the viewer's real recipes are unknown and couldn't be put back
+    boolean showStonecutterOptions(@NotNull Player viewer, @NotNull Material input, @NotNull List<ItemStack> options);
 
-    /// Sends `viewer` the server's real stonecutter recipes again. Viewer's thread only.
+    /// Sends `viewer` the server's real stonecutter recipes again, if they are known. Viewer's thread only.
     void restoreStonecutterRecipes(@NotNull Player viewer);
 
     /// Runs `action` with each button `viewer` clicks in their open window, **on a network thread**, instead of
