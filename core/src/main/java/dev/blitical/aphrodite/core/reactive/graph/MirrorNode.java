@@ -148,7 +148,7 @@ final class MirrorNode<T> extends ReactiveNode {
         }
 
         relayChannel = connected;
-        Relay handle = new Relay(new EffectNode(sourceDomain, this::relay, null), sourceDomain);
+        Relay handle = new Relay(new EffectNode(sourceDomain, this::relay, null, null), sourceDomain);
         relay = handle;
         sourceDomain.adoptRelay(handle);
         handle.effect.startDeferred();

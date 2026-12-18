@@ -14,12 +14,16 @@ public final class EffectNode extends ObserverNode implements Effect {
 
     private final @NotNull Runnable body;
     private final @Nullable Object origin;
+    private final @Nullable PauseGate gate;
     private @Nullable OwnedList runOwned;
 
-    public EffectNode(@NotNull ReactiveDomain domain, @NotNull Runnable body, @Nullable Object origin) {
+    /// @param gate holds this effect back while its scope is paused, or null if it never pauses
+    public EffectNode(@NotNull ReactiveDomain domain, @NotNull Runnable body, @Nullable Object origin,
+            @Nullable PauseGate gate) {
         super(domain);
         this.body = Objects.requireNonNull(body, "body");
         this.origin = origin;
+        this.gate = gate;
     }
 
     /// Runs for the first time: **right away** on the owning thread, queued otherwise.
@@ -65,7 +69,10 @@ public final class EffectNode extends ObserverNode implements Effect {
 
     @Override
     void onStale() {
-        domain.schedule(this);
+        PauseGate held = gate;
+        if (held == null || !held.hold(this)) {
+            domain.schedule(this);
+        }
     }
 
     void runScheduled() {

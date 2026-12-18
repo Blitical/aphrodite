@@ -42,6 +42,24 @@ final class ScopeLifecycleTest {
     }
 
     @Test
+    void pausedTreeHoldsEffectsBackAndRunsEachOnceOnResume() {
+        ReactiveScope paused = ReactiveScope.root(domain);
+        MutableSignal<Integer> counter = paused.signal(0);
+        List<Integer> seen = new ArrayList<>();
+        paused.child().effect(() -> seen.add(counter.get()));
+
+        paused.gate().pause();
+        counter.set(1);
+        counter.set(2);
+        domain.drain();
+        assertEquals(List.of(0), seen);
+
+        paused.gate().resume();
+        domain.drain();
+        assertEquals(List.of(0, 2), seen);
+    }
+
+    @Test
     void closingScopeUnsubscribesFromLongLivedSignal() {
         MutableSignal<Integer> global = root.signal(0);
         Scope screen = root.child();

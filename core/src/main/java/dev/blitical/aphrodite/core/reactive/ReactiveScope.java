@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.reactive;
 
 import dev.blitical.aphrodite.core.reactive.graph.ComputedNode;
 import dev.blitical.aphrodite.core.reactive.graph.EffectNode;
+import dev.blitical.aphrodite.core.reactive.graph.PauseGate;
 import dev.blitical.aphrodite.core.reactive.graph.ReactiveDomain;
 import dev.blitical.aphrodite.core.reactive.graph.SignalNode;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
@@ -33,6 +34,7 @@ public final class ReactiveScope extends Owned implements Scope {
 
     private final @NotNull ReactiveDomain domain;
     private final @Nullable ReactiveScope parent;
+    private final @NotNull PauseGate gate;
     private final @NotNull OwnedList owned = new OwnedList();
     private @Nullable Map<ContextKey<?>, Object> context;
     private volatile boolean closing;
@@ -41,6 +43,7 @@ public final class ReactiveScope extends Owned implements Scope {
     private ReactiveScope(@NotNull ReactiveDomain domain, @Nullable ReactiveScope parent) {
         this.domain = Objects.requireNonNull(domain, "domain");
         this.parent = parent;
+        this.gate = parent == null ? new PauseGate(domain) : parent.gate;
     }
 
     public static @NotNull ReactiveScope root(@NotNull ReactiveDomain domain) {
@@ -78,10 +81,15 @@ public final class ReactiveScope extends Owned implements Scope {
     @Override
     public @NotNull Effect effect(@NotNull Runnable body) {
         ensureOpen();
-        EffectNode node = new EffectNode(domain, body, this);
+        EffectNode node = new EffectNode(domain, body, this, gate);
         own(node);
         node.start();
         return node;
+    }
+
+    /// Pauses and resumes the effects of this scope's whole tree, shared with its root.
+    public @NotNull PauseGate gate() {
+        return gate;
     }
 
     @Override
