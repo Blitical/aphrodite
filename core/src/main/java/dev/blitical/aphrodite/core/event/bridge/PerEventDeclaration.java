@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.event.bridge;
 
 import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.event.bridge.PerEventBinding;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,10 +43,13 @@ final class PerEventDeclaration<B> implements Declaration {
     }
 
     @Override
-    public void closeAll() {
-        List<Channel> open = List.copyOf(channels.values());
+    public @NotNull List<Runnable> closeAll() {
+        List<Runnable> unsubscribes = new ArrayList<>(channels.size());
+        for (Channel channel : channels.values()) {
+            unsubscribes.add(channel.detach());
+        }
         channels.clear();
-        open.forEach(Channel::close);
+        return unsubscribes;
     }
 
     private record Key(@NotNull Class<?> eventClass, @NotNull Object group) {

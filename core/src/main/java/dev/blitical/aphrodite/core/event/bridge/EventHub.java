@@ -79,12 +79,15 @@ public final class EventHub implements Events, EventInterest, AutoCloseable {
 
         AtomicBoolean removed = new AtomicBoolean();
         return () -> {
-            if (removed.compareAndSet(false, true)) {
-                synchronized (lock) {
-                    declarations.removeAll(declared);
-                    declared.forEach(Declaration::closeAll);
-                }
+            if (!removed.compareAndSet(false, true)) {
+                return;
             }
+            List<Runnable> unsubscribes = new ArrayList<>();
+            synchronized (lock) {
+                declarations.removeAll(declared);
+                declared.forEach(declaration -> unsubscribes.addAll(declaration.closeAll()));
+            }
+            unsubscribes.forEach(Runnable::run);
         };
     }
 
@@ -93,25 +96,32 @@ public final class EventHub implements Events, EventInterest, AutoCloseable {
     public @NotNull Lease listen(@NotNull Class<?> type, @NotNull ListenOptions options) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(options, "options");
+        Channel channel;
+        boolean subscribe;
         synchronized (lock) {
             Declaration declaration = closed ? null : covering(type);
             if (declaration == null) {
                 return Lease.DIRECT;
             }
-            Channel channel = declaration.channel(this, type, options);
-            channel.retain(type);
-            return new ChannelLease(channel, type);
+            channel = declaration.channel(this, type, options);
+            subscribe = channel.retain(type);
         }
+        if (subscribe) {
+            channel.subscribe();
+        }
+        return new ChannelLease(channel, type);
     }
 
     /// Closes every channel. Listeners from then on only get published events.
     @Override
     public void close() {
+        List<Runnable> unsubscribes = new ArrayList<>();
         synchronized (lock) {
             closed = true;
-            declarations.forEach(Declaration::closeAll);
+            declarations.forEach(declaration -> unsubscribes.addAll(declaration.closeAll()));
             declarations.clear();
         }
+        unsubscribes.forEach(Runnable::run);
     }
 
     void deliverBridged(@NotNull Object event, @NotNull Channel channel) {
@@ -122,21 +132,29 @@ public final class EventHub implements Events, EventInterest, AutoCloseable {
         }
     }
 
-    void scheduleIdleCheck(@NotNull Channel channel, int generation) {
-        Runnable check = () -> {
-            synchronized (lock) {
-                channel.closeIfIdle(generation);
-            }
-        };
-        if (host.isEnabled()) {
-            try {
-                host.getServer().getGlobalRegionScheduler().runDelayed(host, task -> check.run(), IDLE_TICKS);
-                return;
-            } catch (IllegalPluginAccessException disabledMeanwhile) {
-                // Nothing will run later anymore, so let go now.
-            }
+    @NotNull Object lock() {
+        return lock;
+    }
+
+    /// Under the lock.
+    ///
+    /// @return false if nothing runs later anymore, so the channel should close now
+    boolean scheduleIdleCheck(@NotNull Channel channel, int generation) {
+        if (!host.isEnabled()) {
+            return false;
         }
-        check.run();
+        try {
+            host.getServer().getGlobalRegionScheduler().runDelayed(host, task -> {
+                Runnable unsubscribe;
+                synchronized (lock) {
+                    unsubscribe = channel.closeIfIdle(generation);
+                }
+                unsubscribe.run();
+            }, IDLE_TICKS);
+            return true;
+        } catch (IllegalPluginAccessException disabledMeanwhile) {
+            return false;
+        }
     }
 
     void log(@NotNull Level level, @NotNull String message, @NotNull Throwable exception) {
@@ -189,8 +207,8 @@ public final class EventHub implements Events, EventInterest, AutoCloseable {
         private final @NotNull AtomicBoolean released = new AtomicBoolean();
 
         private ChannelLease(@NotNull Channel channel, @NotNull Class<?> type) {
-            this.channel = channel;
-            this.type = type;
+            this.channel = Objects.requireNonNull(channel, "channel");
+            this.type = Objects.requireNonNull(type, "type");
         }
 
         @Override
@@ -200,11 +218,14 @@ public final class EventHub implements Events, EventInterest, AutoCloseable {
 
         @Override
         public void release() {
-            if (released.compareAndSet(false, true)) {
-                synchronized (lock) {
-                    channel.release(type);
-                }
+            if (!released.compareAndSet(false, true)) {
+                return;
             }
+            Runnable unsubscribe;
+            synchronized (lock) {
+                unsubscribe = channel.release(type);
+            }
+            unsubscribe.run();
         }
     }
 

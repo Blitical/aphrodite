@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.event.bridge;
 
 import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.event.bridge.CatchAllBinding;
+import java.util.List;
 import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -36,12 +37,10 @@ final class CatchAllDeclaration<B> implements Declaration {
     }
 
     @Override
-    public void closeAll() {
+    public @NotNull List<Runnable> closeAll() {
         CatchAllChannel<B> current = open;
         open = null;
-        if (current != null) {
-            current.close();
-        }
+        return current == null ? List.of() : List.of(current.detach());
     }
 
     private void forget(@NotNull Channel closed) {

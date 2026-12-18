@@ -10,8 +10,12 @@ import org.jetbrains.annotations.Nullable;
 ///
 /// - The platform is subscribed with the first lease, and let go a while after the last one ends.
 /// - A failed subscription is logged once. The channel stays, delivering nothing, until it goes idle.
-/// - Leases and closing run under the hub's lock. Delivery runs on any thread.
+/// - Leases and closing are counted under the hub's lock, but **the platform is only ever called outside it**: a
+///   platform waiting for one of its own events while unsubscribing must never wait on a resolver stuck on the lock.
 abstract class Channel {
+
+    static final @NotNull Runnable NOTHING = () -> {
+    };
 
     private final @NotNull EventHub hub;
     private final @NotNull Consumer<Channel> forget;
@@ -26,7 +30,7 @@ abstract class Channel {
         this.forget = Objects.requireNonNull(forget, "forget");
     }
 
-    /// Subscribes to the platform. Runs at most once.
+    /// Subscribes to the platform. Runs at most once, outside the hub's lock.
     protected abstract @NotNull AutoCloseable bind() throws Exception;
 
     /// Counts a listener of `type`.
@@ -37,52 +41,78 @@ abstract class Channel {
     protected void released(@NotNull Class<?> type) {
     }
 
-    final void retain(@NotNull Class<?> type) {
+    /// Under the hub's lock.
+    ///
+    /// @return whether the caller must now call [#subscribe()], outside the lock
+    final boolean retain(@NotNull Class<?> type) {
         leases++;
         retained(type);
         if (bindAttempted) {
-            return;
+            return false;
         }
         bindAttempted = true;
+        return true;
+    }
+
+    /// Subscribes to the platform. **Outside the hub's lock.** A channel closed meanwhile lets go right away.
+    final void subscribe() {
+        AutoCloseable bound;
         try {
-            subscription = bind();
+            bound = bind();
         } catch (Exception | LinkageError exception) {
             hub.log(Level.SEVERE, "Could not subscribe a bridge to " + describe(), exception);
+            return;
+        }
+
+        boolean kept;
+        synchronized (hub.lock()) {
+            kept = !closed;
+            if (kept) {
+                subscription = bound;
+            }
+        }
+        if (!kept) {
+            unsubscribe(bound);
         }
     }
 
-    final void release(@NotNull Class<?> type) {
+    /// Under the hub's lock.
+    ///
+    /// @return what to run once the lock is released
+    final @NotNull Runnable release(@NotNull Class<?> type) {
         if (closed) {
-            return;
+            return NOTHING;
         }
         released(type);
-        if (--leases == 0) {
-            hub.scheduleIdleCheck(this, ++idleGeneration);
+        if (--leases != 0) {
+            return NOTHING;
         }
+        int generation = ++idleGeneration;
+        return hub.scheduleIdleCheck(this, generation) ? NOTHING : closeIfIdle(generation);
     }
 
-    final void closeIfIdle(int generation) {
-        if (!closed && leases == 0 && generation == idleGeneration) {
-            close();
-            forget.accept(this);
+    /// Under the hub's lock.
+    ///
+    /// @return what to run once the lock is released
+    final @NotNull Runnable closeIfIdle(int generation) {
+        if (closed || leases != 0 || generation != idleGeneration) {
+            return NOTHING;
         }
+        forget.accept(this);
+        return detach();
     }
 
-    final void close() {
+    /// Marks the channel closed. Under the hub's lock.
+    ///
+    /// @return what unsubscribes the platform, to run once the lock is released
+    final @NotNull Runnable detach() {
         if (closed) {
-            return;
+            return NOTHING;
         }
         closed = true;
         AutoCloseable bound = subscription;
         subscription = null;
-        if (bound == null) {
-            return;
-        }
-        try {
-            bound.close();
-        } catch (Exception | LinkageError exception) {
-            hub.log(Level.WARNING, "Could not unsubscribe a bridge from " + describe(), exception);
-        }
+        return bound == null ? NOTHING : () -> unsubscribe(bound);
     }
 
     final boolean isClosed() {
@@ -98,4 +128,12 @@ abstract class Channel {
 
     /// What the channel listens to, for logs.
     protected abstract @NotNull String describe();
+
+    private void unsubscribe(@NotNull AutoCloseable bound) {
+        try {
+            bound.close();
+        } catch (Exception | LinkageError exception) {
+            hub.log(Level.WARNING, "Could not unsubscribe a bridge from " + describe(), exception);
+        }
+    }
 }
