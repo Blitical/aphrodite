@@ -1,0 +1,65 @@
+package dev.blitical.aphrodite.core.canvas;
+
+import dev.blitical.aphrodite.core.event.HandlerChain;
+import dev.blitical.aphrodite.core.event.Subscription;
+import dev.blitical.aphrodite.core.reactive.ForwardingScope;
+import dev.blitical.aphrodite.element.RenderContext;
+import dev.blitical.aphrodite.event.EventHandler;
+import dev.blitical.aphrodite.event.TargetedEvent;
+import dev.blitical.aphrodite.event.ViewerEvent;
+import dev.blitical.aphrodite.reactive.Scope;
+import java.util.Objects;
+import org.bukkit.entity.Player;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+/// The [RenderContext] of one mounted element, page or canvas.
+///
+/// A subscription goes into this context's own chain, which targeted routing walks, and **also** into the session's
+/// broadcast chain unless its type can only ever be targeted.
+public class MountContext extends ForwardingScope implements RenderContext {
+
+    private final @NotNull MountEnvironment<?> environment;
+    private final @NotNull HandlerChain handlers;
+
+    public MountContext(@NotNull Scope scope, @NotNull MountEnvironment<?> environment,
+            @NotNull HandlerChain handlers) {
+        super(scope);
+        this.environment = Objects.requireNonNull(environment, "environment");
+        this.handlers = Objects.requireNonNull(handlers, "handlers");
+    }
+
+    @Override
+    public final @NotNull Player viewer() {
+        return environment.viewer();
+    }
+
+    @Override
+    public final <E extends ViewerEvent> void on(@NotNull Class<E> type, @NotNull EventHandler<? super E> handler) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(handler, "handler");
+        requireOwnerThread();
+
+        HandlerChain broadcast = environment.broadcast();
+        Subscription<E> local = handlers.add(type, handler);
+        Subscription<E> shared = TargetedEvent.class.isAssignableFrom(type) ? null : broadcast.add(type, handler);
+        onCleanup(() -> unsubscribe(local, shared));
+    }
+
+    public final @NotNull HandlerChain handlers() {
+        return handlers;
+    }
+
+    protected final void requireOwnerThread() {
+        if (!domain().isOwnerThread()) {
+            throw new IllegalStateException("Render contexts can only be used on the viewer's own thread");
+        }
+    }
+
+    private void unsubscribe(@NotNull Subscription<?> local, @Nullable Subscription<?> shared) {
+        handlers.remove(local);
+        if (shared != null) {
+            environment.broadcast().remove(shared);
+        }
+    }
+}

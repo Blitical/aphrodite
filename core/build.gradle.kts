@@ -7,6 +7,9 @@ plugins {
 
 dependencies {
     api(project(":api"))
+
+    // Bukkit interfaces and fastutil for tests; content in tests stays Bukkit-free, since ItemStack needs a server.
+    testImplementation(libs.paper.api)
 }
 
 val generateBuildConstants = tasks.register<GenerateBuildConstants>("generateBuildConstants") {
