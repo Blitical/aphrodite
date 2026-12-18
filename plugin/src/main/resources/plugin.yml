@@ -2,7 +2,6 @@ name: Aphrodite
 version: '${version}'
 main: dev.blitical.aphrodite.plugin.AphroditePlugin
 api-version: '${apiVersion}'
-load: STARTUP
 folia-supported: true
 softdepend:
   - packetevents
