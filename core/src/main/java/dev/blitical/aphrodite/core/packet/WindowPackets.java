@@ -13,121 +13,66 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerOp
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPlayerInventory;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems;
-import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-/// Everything about **the window each client shows**: which one it is, retitling it, holding it open, stale clicks
-/// and the lower inventory overlay.
+/// Everything about **the window each client shows**: which one it is, and the [BoundWindow]s working on it.
 ///
 /// - Tracking and rewriting run on each player's network thread, in the order packets leave.
-/// - Packets about the window are sent **from that thread too**, after everything the server queued before. So they
-///   always name the window the client has by then, even right after the server opened a new one.
+/// - **A screen stages its [BoundWindow] before opening its window**, and the open packet that leaves next binds it to
+///   that window's id. So nothing aimed at one window ever lands on another, even while windows switch.
+/// - Packets about a window are sent from the network thread too, queued behind everything already on its way.
 final class WindowPackets {
 
-    private static final long RESYNC_DELAY_TICKS = 2;
-
-    private final @NotNull Plugin host;
     private final @NotNull Map<UUID, TrackedWindow> windows = new ConcurrentHashMap<>();
     private final @NotNull Map<UUID, StaleClicks> clicks = new ConcurrentHashMap<>();
-    private final @NotNull Map<UUID, PlayerOverlay> overlays = new ConcurrentHashMap<>();
-    private final @NotNull Map<UUID, CloseHold> holds = new ConcurrentHashMap<>();
-
-    WindowPackets(@NotNull Plugin host) {
-        this.host = Objects.requireNonNull(host, "host");
-    }
+    private final @NotNull Map<UUID, BoundWindow> staged = new ConcurrentHashMap<>();
+    private final @NotNull Map<UUID, BoundWindow> bound = new ConcurrentHashMap<>();
 
     /// The window `player`'s client shows, or null if none or unknown.
     @Nullable TrackedWindow window(@NotNull UUID player) {
         return windows.get(player);
     }
 
-    /// Shows `title` on the open window without reopening it.
-    ///
-    /// @return `false` if the client's window is unknown, so nothing was sent
-    boolean retitle(@NotNull User user, @NotNull UUID player, @NotNull Component title) {
-        if (!windows.containsKey(player)) {
-            return false;
-        }
-        inWindowOrder(user, () -> {
-            TrackedWindow window = windows.get(player);
-            if (window != null) {
-                user.sendPacketSilently(new WrapperPlayServerOpenWindow(window.containerId(), window.type(), title));
-                windows.put(player, window.withTitle(title));
-            }
-        });
-        return true;
+    /// Records what the client shows now. **Network thread.**
+    void track(@NotNull UUID player, @NotNull TrackedWindow window) {
+        windows.put(player, window);
     }
 
-    /// Runs `send` with the client's window, if it has one by the time everything queued before is sent.
-    void withWindow(@NotNull User user, @NotNull UUID player, @NotNull Consumer<TrackedWindow> send) {
-        inWindowOrder(user, () -> {
-            TrackedWindow window = windows.get(player);
-            if (window != null) {
-                send.accept(window);
-            }
-        });
+    boolean isBound(@NotNull UUID player, @NotNull BoundWindow window) {
+        return bound.get(player) == window;
     }
 
-    boolean clickedStale(@NotNull UUID player, int rawSlot) {
-        StaleClicks recent = clicks.get(player);
-        return recent != null && recent.take(rawSlot);
-    }
-
-    @NotNull PacketHooks.Hook holdClose(@NotNull UUID player, @NotNull BooleanSupplier holding,
-            @NotNull Runnable held) {
-        CloseHold hold = new CloseHold(holding, held);
-        holds.put(player, hold);
-        return () -> holds.remove(player, hold);
-    }
-
-    @NotNull PacketHooks.Overlay overlay(@NotNull User user, @NotNull Player viewer, int firstRawSlot) {
-        UUID player = viewer.getUniqueId();
-        PlayerOverlay overlay = new PlayerOverlay(viewer, firstRawSlot);
-        PlayerOverlay replaced = overlays.put(player, overlay);
+    /// Stages packet work for the next window `player` opens, replacing any staged before.
+    @NotNull BoundWindow expect(@NotNull User user, @NotNull UUID player) {
+        BoundWindow window = new BoundWindow(this, user, player);
+        BoundWindow replaced = staged.put(player, window);
         if (replaced != null) {
-            resync(replaced.viewer());
+            replaced.close();
         }
-        return new PacketHooks.Overlay() {
+        return window;
+    }
 
-            @Override
-            public void show(int cell, org.bukkit.inventory.@Nullable ItemStack item) {
-                ItemStack shown = item == null || item.isEmpty() ? ItemStack.EMPTY
-                        : SpigotConversionUtil.fromBukkitItemStack(item);
-                overlay.show(Objects.checkIndex(cell, PlayerOverlay.CELLS), shown);
-                withWindow(user, player, window -> {
-                    if (overlays.get(player) == overlay) {
-                        user.sendPacketSilently(new WrapperPlayServerSetSlot(window.containerId(), window.stateId(),
-                                overlay.firstRawSlot() + cell, overlay.at(cell)));
-                    }
-                });
-            }
+    void forgetWindow(@NotNull UUID player, @NotNull BoundWindow window) {
+        staged.remove(player, window);
+        bound.remove(player, window);
+    }
 
-            @Override
-            public void close() {
-                if (overlays.remove(player, overlay)) {
-                    resync(viewer);
-                }
-            }
-        };
+    boolean clickedStale(@NotNull UUID player, int containerId, int rawSlot) {
+        StaleClicks recent = clicks.get(player);
+        return containerId >= 0 && recent != null && recent.take(containerId, rawSlot);
     }
 
     void onSend(@NotNull PacketSendEvent event, @NotNull UUID player) {
         PacketTypeCommon type = event.getPacketType();
         if (type == PacketType.Play.Server.OPEN_WINDOW) {
-            WrapperPlayServerOpenWindow packet = new WrapperPlayServerOpenWindow(event);
-            windows.put(player, new TrackedWindow(packet.getContainerId(), packet.getType(), packet.getTitle(), 0));
+            onOpen(event, player);
         } else if (type == PacketType.Play.Server.CLOSE_WINDOW) {
             windowClosed(player);
         } else if (type == PacketType.Play.Server.WINDOW_ITEMS) {
@@ -150,7 +95,8 @@ final class WindowPackets {
             TrackedWindow window = windows.get(player);
             boolean stale = window != null && packet.getWindowId() == window.containerId()
                     && packet.getStateId().map(state -> state != window.stateId()).orElse(false);
-            clicks.computeIfAbsent(player, ignored -> new StaleClicks()).add(packet.getSlot(), stale);
+            clicks.computeIfAbsent(player, ignored -> new StaleClicks())
+                    .add(packet.getWindowId(), packet.getSlot(), stale);
         } else if (type == PacketType.Play.Client.CLOSE_WINDOW) {
             onClientClose(event, player);
         }
@@ -159,34 +105,57 @@ final class WindowPackets {
     void forget(@NotNull UUID player) {
         windows.remove(player);
         clicks.remove(player);
-        overlays.remove(player);
-        holds.remove(player);
+        staged.remove(player);
+        bound.remove(player);
+    }
+
+    static void inWindowOrder(@NotNull User user, @NotNull Runnable task) {
+        // Always queued, even on the network thread, so it runs after the packet being sent right now.
+        ChannelHelper.runInEventLoop(user.getChannel(), task);
+    }
+
+    private void onOpen(@NotNull PacketSendEvent event, @NotNull UUID player) {
+        WrapperPlayServerOpenWindow packet = new WrapperPlayServerOpenWindow(event);
+        bound.remove(player);
+        BoundWindow window = staged.remove(player);
+        Component title = packet.getTitle();
+        if (window != null && !window.isClosed()) {
+            Component wanted = window.bind(packet.getContainerId(), packet.getType());
+            if (wanted != null) {
+                packet.setTitle(wanted);
+                event.markForReEncode(true);
+                title = wanted;
+            }
+            bound.put(player, window);
+            inWindowOrder(event.getUser(), window::opened);
+        }
+        windows.put(player, new TrackedWindow(packet.getContainerId(), packet.getType(), title, 0));
     }
 
     private void onClientClose(@NotNull PacketReceiveEvent event, @NotNull UUID player) {
         TrackedWindow window = windows.get(player);
-        if (window == null || new WrapperPlayClientCloseWindow(event).getWindowId() != window.containerId()) {
+        if (window == null) {
             return;
         }
-        CloseHold hold = holds.get(player);
-        if (hold != null && hold.holding().getAsBoolean()) {
+        if (new WrapperPlayClientCloseWindow(event).getWindowId() != window.containerId()) {
+            // Closing a window that was already replaced. Paper would close the new one instead.
+            event.setCancelled(true);
+            return;
+        }
+        BoundWindow held = bound.get(player);
+        if (held != null && held.isActive() && held.holds()) {
             // The server never hears of it. The client gets the same window back, and the screen refills it.
             event.setCancelled(true);
-            event.getUser().sendPacketSilently(new WrapperPlayServerOpenWindow(window.containerId(), window.type(),
-                    window.title()));
-            hold.held().run();
+            held.replay();
+            held.whenHeld();
             return;
         }
         windowClosed(player);
     }
 
-    /// The client's inventory still shows the overlay once its window is gone, so it gets the real items again.
     private void windowClosed(@NotNull UUID player) {
         windows.remove(player);
-        PlayerOverlay overlay = overlays.get(player);
-        if (overlay != null) {
-            resync(overlay.viewer());
-        }
+        bound.remove(player);
     }
 
     private void onWindowItems(@NotNull PacketSendEvent event, @NotNull UUID player) {
@@ -196,14 +165,16 @@ final class WindowPackets {
             return;
         }
         windows.put(player, window.withStateId(packet.getStateId()));
-        PlayerOverlay overlay = overlays.get(player);
-        if (overlay == null) {
+        OverlayCells cells = activeOverlay(player);
+        if (cells == null) {
             return;
         }
         List<ItemStack> items = new ArrayList<>(packet.getItems());
-        int first = overlay.firstRawSlot();
-        for (int cell = 0; cell < PlayerOverlay.CELLS && first + cell < items.size(); cell++) {
-            items.set(first + cell, overlay.at(cell));
+        for (int cell = 0; cell < OverlayCells.CELLS; cell++) {
+            int rawSlot = cells.rawSlot(cell);
+            if (rawSlot < items.size()) {
+                items.set(rawSlot, cells.at(cell));
+            }
         }
         packet.setItems(items);
         event.markForReEncode(true);
@@ -216,41 +187,30 @@ final class WindowPackets {
             return;
         }
         windows.put(player, window.withStateId(packet.getStateId()));
-        PlayerOverlay overlay = overlays.get(player);
-        int cell = overlay == null ? -1 : overlay.cellOfRawSlot(packet.getSlot());
+        OverlayCells cells = activeOverlay(player);
+        int cell = cells == null ? -1 : cells.cellOfRawSlot(packet.getSlot());
         if (cell >= 0) {
-            packet.setItem(overlay.at(cell));
+            packet.setItem(cells.at(cell));
             event.markForReEncode(true);
         }
     }
 
-    /// The player's own items show through the open window's lower slots, so the overlay covers them too.
+    /// The player's own items show through the window's lower slots, so the overlay covers them too.
     private void onSetPlayerInventory(@NotNull PacketSendEvent event, @NotNull UUID player) {
-        PlayerOverlay overlay = overlays.get(player);
-        if (overlay == null || !windows.containsKey(player)) {
+        OverlayCells cells = activeOverlay(player);
+        if (cells == null) {
             return;
         }
         WrapperPlayServerSetPlayerInventory packet = new WrapperPlayServerSetPlayerInventory(event);
-        int cell = PlayerOverlay.cellOfInventorySlot(packet.getSlot());
+        int cell = OverlayCells.cellOfInventorySlot(packet.getSlot());
         if (cell >= 0) {
-            packet.setStack(overlay.at(cell));
+            packet.setStack(cells.at(cell));
             event.markForReEncode(true);
         }
     }
 
-    private void resync(@NotNull Player viewer) {
-        viewer.getScheduler().runDelayed(host, task -> viewer.updateInventory(), null, RESYNC_DELAY_TICKS);
-    }
-
-    private static void inWindowOrder(@NotNull User user, @NotNull Runnable task) {
-        ChannelHelper.runInEventLoop(user.getChannel(), task);
-    }
-
-    private record CloseHold(@NotNull BooleanSupplier holding, @NotNull Runnable held) {
-
-        private CloseHold {
-            Objects.requireNonNull(holding, "holding");
-            Objects.requireNonNull(held, "held");
-        }
+    private @Nullable OverlayCells activeOverlay(@NotNull UUID player) {
+        BoundWindow window = bound.get(player);
+        return window != null && window.isActive() ? window.overlayCells() : null;
     }
 }

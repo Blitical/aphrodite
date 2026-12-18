@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.core.inventory;
 import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.event.ScreenRouter;
 import dev.blitical.aphrodite.core.inventory.input.PendingInputs;
+import dev.blitical.aphrodite.core.inventory.window.MapIds;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.event.Target;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
@@ -36,6 +37,7 @@ public final class PaperScreens implements Screens, ScreenRouter {
     private final @NotNull ScreenGuard<InventorySession> guard = new ScreenGuard<>();
     private final @NotNull SessionIndex index = new SessionIndex();
     private final @NotNull PendingInputs inputs;
+    private final @NotNull MapIds mapIds = new MapIds();
     private final @NotNull Listener listener;
     private final @NotNull SessionEnvironment environment;
 
@@ -44,9 +46,9 @@ public final class PaperScreens implements Screens, ScreenRouter {
         this.host = Objects.requireNonNull(host, "host");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
         this.inputs = new PendingInputs(host);
-        this.listener = new InventoryListener(guard, index, inputs);
+        this.listener = new InventoryListener(guard, index, inputs, mapIds);
         this.environment = new SessionEnvironment(reactive, interest, packets, WALL_CLOCK_TICKS, guard, index,
-                inputs, host.getLogger());
+                inputs, mapIds, host.getLogger());
     }
 
     /// The listener that routes inventory events. Register it once with the host plugin.

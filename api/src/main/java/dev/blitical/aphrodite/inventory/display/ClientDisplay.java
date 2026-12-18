@@ -22,15 +22,25 @@ public interface ClientDisplay {
 
     /// A map id **no real map uses**, for showing a [MapPicture] on a filled map item. [MapPictureItem] takes care of
     /// this for you.
+    ///
+    /// - Aphrodite counts these ids down from the largest int. Other plugins faking maps should stay clear of them.
+    /// - Release the id once nothing shows it any more, so the viewer's client gets it back for the next picture.
     int reserveMapId();
 
+    /// Gives back an id from [#reserveMapId()] that nothing shows any more.
+    void releaseMapId(int mapId);
+
     /// Shows `picture` on every map item with id `mapId` the viewer sees.
+    ///
+    /// **Inventory slots always show the plain filled map icon.** The picture shows where the game draws maps: held in
+    /// a hand, or in an item frame.
     ///
     /// @throws IllegalStateException if PacketEvents is missing
     void showMap(int mapId, @NotNull MapPicture picture);
 
     /// Shows the ghost of `recipe` in the crafting grid of the screen, **like the recipe book does**. It only shows
-    /// in windows with a crafting grid, like a crafting table.
+    /// in windows with a crafting grid, like a crafting table. Shown during setup, it appears once the window opens,
+    /// and again whenever the screen shows again.
     ///
     /// @throws IllegalStateException if PacketEvents is missing
     void showGhostRecipe(@NotNull GhostRecipe recipe);

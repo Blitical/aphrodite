@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.inventory.display;
 import java.util.Arrays;
 import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /// A **128 × 128 picture** for a map, as map colour ids, row by row.
 ///
@@ -58,7 +59,7 @@ public final class MapPicture {
     }
 
     @Override
-    public boolean equals(Object other) {
+    public boolean equals(@Nullable Object other) {
         return other instanceof MapPicture picture && Arrays.equals(colors, picture.colors);
     }
 

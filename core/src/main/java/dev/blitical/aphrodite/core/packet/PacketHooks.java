@@ -31,45 +31,61 @@ public interface PacketHooks {
     /// letting the server handle the click. Close the result to stop.
     @NotNull Hook onMenuButton(@NotNull Player viewer, @NotNull IntConsumer action);
 
-    /// Shows `title` on `viewer`'s open window **without reopening it**, so the cursor stays put and no close or open
-    /// event fires. Send the window's items again right after, since the client empties a window it opens.
+    /// Starts packet work for **the next window `viewer` opens**. Call it right before opening that window.
     ///
-    /// @param title the title as the viewer should read it, already translated
-    /// @return `false` if the viewer's window is unknown, like when it opened before the hooks started
-    boolean retitle(@NotNull Player viewer, @NotNull Component title);
+    /// Everything done through the result only ever touches that window, even while the client still shows the old
+    /// one, or already shows a newer one. Close it once the window is gone or replaced. Viewer's thread only.
+    @NotNull Window expectWindow(@NotNull Player viewer);
 
-    /// Whether `viewer`'s click on `rawSlot` was made **before their client got the window's latest slots**. Call it
-    /// once for every click Paper reports, in order. Viewer's thread only.
-    boolean clickedStale(@NotNull Player viewer, int rawSlot);
+    /// Whether `viewer`'s click on `rawSlot` of window `containerId` was made **before their client got the window's
+    /// latest slots**. Call it once for every click Paper reports, in order. `false` when it can't be told.
+    boolean clickedStale(@NotNull Player viewer, int containerId, int rawSlot);
 
-    /// While registered and `holding` says so, **closing the open window on the client is undone right there**: the
-    /// server never hears of it, and the client gets the same window back. `held` then runs, **on a network thread**,
-    /// to send the items again. `holding` also runs on a network thread.
-    @NotNull Hook holdClose(@NotNull Player viewer, @NotNull BooleanSupplier holding, @NotNull Runnable held);
+    /// Sends `viewer` their real lower inventory and hotbar again, after something drew over them. Viewer's thread
+    /// only.
+    void restoreInventory(@NotNull Player viewer);
 
-    /// Draws over the **lower inventory** of `viewer`'s windows, whose first slot is raw slot `firstRawSlot`, until
-    /// closed. The real items come back afterwards.
-    @NotNull Overlay overlay(@NotNull Player viewer, int firstRawSlot);
-
-    /// Sends `viewer` a picture for the map with id `mapId`. Any item showing that map shows it.
+    /// Sends `viewer` a picture for the map with id `mapId`. Items showing that map show it when held or framed.
     ///
     /// @param colors 128 × 128 map colour ids, row by row. **Sent as they are**, so don't change them afterwards.
     void showMap(@NotNull Player viewer, int mapId, byte @NotNull [] colors);
 
-    /// Shows the ghost of a shaped recipe in the crafting grid of `viewer`'s open window, like the recipe book does.
+    /// Packet work for **one window**, from [#expectWindow(Player)]. Viewer's thread only, unless noted.
     ///
-    /// @param ingredients `width` × `height` items, row by row. Null leaves a cell empty.
-    void showGhostRecipe(@NotNull Player viewer, int width, int height, @NotNull List<@Nullable ItemStack> ingredients,
-            @NotNull ItemStack result);
-
-    /// What a player's lower inventory shows instead of their items. Closing it brings the real items back.
-    interface Overlay extends Hook {
+    /// Methods called before the window opened take effect as it opens.
+    interface Window extends Hook {
 
         /// The lower inventory's cells: three rows, then the hotbar.
-        int CELLS = 36;
+        int OVERLAY_CELLS = 36;
 
-        /// Shows `item` in `cell`, counting the three main rows first, then the hotbar. Null shows nothing.
-        void show(int cell, @Nullable ItemStack item);
+        /// The window's id once it opened, or -1 before. **Any thread.**
+        int containerId();
+
+        /// Shows `title` on the window. An open window gets it **without reopening**: send its items again right
+        /// after, since the client empties a window it opens.
+        ///
+        /// @param title the title as the viewer should read it, already translated
+        void title(@NotNull Component title);
+
+        /// While `holding` says so, **closing the window on the client is undone right there**: the server never
+        /// hears of it, and the client gets the window back. `held` then runs **on a network thread**, to send the
+        /// items again. `holding` also runs on a network thread.
+        void holdClose(@NotNull BooleanSupplier holding, @NotNull Runnable held);
+
+        /// Draws over the window's lower inventory, showing nothing until [#showOverlay(int, ItemStack)].
+        ///
+        /// @param rawSlots the raw slot showing each cell, counting the three main rows first, then the hotbar
+        void overlay(int @NotNull [] rawSlots);
+
+        /// Shows `item` in overlay cell `cell`. Null shows nothing.
+        void showOverlay(int cell, @Nullable ItemStack item);
+
+        /// Shows the ghost of a shaped recipe in the window's crafting grid, like the recipe book does. It comes back
+        /// whenever the window is shown again through packets.
+        ///
+        /// @param ingredients `width` × `height` items, row by row. Null leaves a cell empty.
+        void ghostRecipe(int width, int height, @NotNull List<@Nullable ItemStack> ingredients,
+                @NotNull ItemStack result);
     }
 
     /// One registration with [PacketHooks]. Closing twice does nothing.

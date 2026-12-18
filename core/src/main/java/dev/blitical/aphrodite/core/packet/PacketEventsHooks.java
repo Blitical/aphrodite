@@ -12,15 +12,12 @@ import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.protocol.recipe.RecipePropertySet;
 import com.github.retrooper.packetevents.protocol.recipe.SingleInputOptionDisplay;
-import com.github.retrooper.packetevents.protocol.recipe.display.ShapedCraftingRecipeDisplay;
-import com.github.retrooper.packetevents.protocol.recipe.display.slot.EmptySlotDisplay;
 import com.github.retrooper.packetevents.protocol.recipe.display.slot.ItemStackSlotDisplay;
-import com.github.retrooper.packetevents.protocol.recipe.display.slot.SlotDisplay;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientClickWindowButton;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCraftRecipeResponse;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDeclareRecipes;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMapData;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPlayerInventory;
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,12 +26,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
-import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -49,6 +45,7 @@ import org.jetbrains.annotations.Nullable;
 final class PacketEventsHooks implements PacketHooks, AutoCloseable {
 
     private static final int MAP_SIZE = 128;
+    private static final int INVENTORY_SLOTS = 36;
 
     private final @NotNull Plugin host;
     private final @NotNull Map<UUID, Recipes> recipes = new ConcurrentHashMap<>();
@@ -58,7 +55,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
 
     PacketEventsHooks(@NotNull Plugin host) {
         this.host = Objects.requireNonNull(host, "host");
-        this.windows = new WindowPackets(host);
+        this.windows = new WindowPackets();
         this.listener = PacketEvents.getAPI().getEventManager().registerListener(new Listener());
         if (!host.getServer().getOnlinePlayers().isEmpty()) {
             host.getServer().getGlobalRegionScheduler().execute(host, () -> host.getServer().updateRecipes());
@@ -108,28 +105,37 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     }
 
     @Override
-    public boolean retitle(@NotNull Player viewer, @NotNull Component title) {
-        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
-        return user != null && windows.retitle(user, viewer.getUniqueId(), title);
-    }
-
-    @Override
-    public boolean clickedStale(@NotNull Player viewer, int rawSlot) {
-        return windows.clickedStale(viewer.getUniqueId(), rawSlot);
-    }
-
-    @Override
-    public @NotNull Hook holdClose(@NotNull Player viewer, @NotNull BooleanSupplier holding, @NotNull Runnable held) {
-        return windows.holdClose(viewer.getUniqueId(), holding, held);
-    }
-
-    @Override
-    public @NotNull Overlay overlay(@NotNull Player viewer, int firstRawSlot) {
+    public @NotNull Window expectWindow(@NotNull Player viewer) {
         User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
         if (user == null) {
             throw new IllegalStateException(viewer.getName() + " has no PacketEvents connection");
         }
-        return windows.overlay(user, viewer, firstRawSlot);
+        return windows.expect(user, viewer.getUniqueId());
+    }
+
+    @Override
+    public boolean clickedStale(@NotNull Player viewer, int containerId, int rawSlot) {
+        return windows.clickedStale(viewer.getUniqueId(), containerId, rawSlot);
+    }
+
+    @Override
+    public void restoreInventory(@NotNull Player viewer) {
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        if (user == null) {
+            return;
+        }
+        PlayerInventory inventory = viewer.getInventory();
+        List<com.github.retrooper.packetevents.protocol.item.ItemStack> real = new ArrayList<>(INVENTORY_SLOTS);
+        for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
+            ItemStack item = inventory.getItem(slot);
+            real.add(item == null || item.isEmpty() ? com.github.retrooper.packetevents.protocol.item.ItemStack.EMPTY
+                    : SpigotConversionUtil.fromBukkitItemStack(item));
+        }
+        WindowPackets.inWindowOrder(user, () -> {
+            for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
+                user.sendPacketSilently(new WrapperPlayServerSetPlayerInventory(slot, real.get(slot)));
+            }
+        });
     }
 
     @Override
@@ -146,35 +152,8 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     }
 
     @Override
-    public void showGhostRecipe(@NotNull Player viewer, int width, int height,
-            @NotNull List<@Nullable ItemStack> ingredients, @NotNull ItemStack result) {
-        if (ingredients.size() != width * height) {
-            throw new IllegalArgumentException("A " + width + " × " + height + " recipe has " + width * height
-                    + " ingredients, got " + ingredients.size());
-        }
-        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
-        if (user == null) {
-            return;
-        }
-        List<SlotDisplay<?>> grid = new ArrayList<>(ingredients.size());
-        for (ItemStack ingredient : ingredients) {
-            grid.add(display(ingredient));
-        }
-        ShapedCraftingRecipeDisplay recipe = new ShapedCraftingRecipeDisplay(width, height, grid, display(result),
-                EmptySlotDisplay.INSTANCE);
-        windows.withWindow(user, viewer.getUniqueId(),
-                window -> user.sendPacketSilently(new WrapperPlayServerCraftRecipeResponse(window.containerId(),
-                        recipe)));
-    }
-
-    @Override
     public void close() {
         PacketEvents.getAPI().getEventManager().unregisterListener(listener);
-    }
-
-    private static @NotNull SlotDisplay<?> display(@Nullable ItemStack item) {
-        return item == null || item.isEmpty() ? EmptySlotDisplay.INSTANCE
-                : new ItemStackSlotDisplay(SpigotConversionUtil.fromBukkitItemStack(item));
     }
 
     private record Recipes(@NotNull Map<ResourceLocation, RecipePropertySet> itemSets,

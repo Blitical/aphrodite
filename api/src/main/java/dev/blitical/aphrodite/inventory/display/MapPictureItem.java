@@ -13,7 +13,10 @@ import org.jetbrains.annotations.NotNull;
 
 /// A filled map **showing a picture**, which follows its signal. **Needs PacketEvents.**
 ///
-/// - Each viewer gets their own map id, so pictures never mix between screens or players.
+/// - **Inventory slots show the plain filled map icon.** The picture shows where the game draws maps, like in the
+///   viewer's hand, for example on a hotbar.
+/// - Each viewer gets their own map id, so pictures never mix between screens or players. The id is given back once
+///   the element is gone.
 /// - The picture only exists on the viewer's client. No real map is made or changed.
 ///
 /// ```java
@@ -49,6 +52,7 @@ public record MapPictureItem(@NotNull Signal<MapPicture> picture, @NotNull ItemS
     public @NotNull Signal<ItemCell> render(@NotNull RenderContext context) {
         ClientDisplay display = ClientDisplay.of(context);
         int mapId = display.reserveMapId();
+        context.onCleanup(() -> display.releaseMapId(mapId));
         context.effect(() -> display.showMap(mapId, picture.get()));
         ItemStack shown = look.clone();
         shown.setData(DataComponentTypes.MAP_ID, MapId.mapId(mapId));

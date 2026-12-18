@@ -4,8 +4,6 @@ import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.Item;
 import dev.blitical.aphrodite.inventory.ItemCell;
-import dev.blitical.aphrodite.inventory.display.MapPicture;
-import dev.blitical.aphrodite.inventory.display.MapPictureItem;
 import dev.blitical.aphrodite.item.ItemBuilder;
 import dev.blitical.aphrodite.layout.Canvas;
 import dev.blitical.aphrodite.layout.Pane;
@@ -19,13 +17,9 @@ import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
-@ScenarioInfo(id = "packets", description = "A live title, a moving map picture, a lock and a drawn-over inventory",
-        icon = Material.FILLED_MAP)
+@ScenarioInfo(id = "packets", description = "A live title, a lock and a drawn-over inventory",
+        icon = Material.NAME_TAG)
 public final class PacketScenario implements Scenario {
-
-    private static final byte BACKGROUND = 4 * 29 + 2;
-    private static final byte STRIPE = 4 * 18 + 2;
-    private static final int STRIPE_WIDTH = 16;
 
     private static final @NotNull InventoryScreen SCREEN = InventoryScreen.chest(3, Component.text("Packets"),
             ui -> {
@@ -38,10 +32,6 @@ public final class PacketScenario implements Scenario {
                 ui.closable(unlocked);
 
                 ui.pane(Pane.filled(ItemBuilder.of(Material.GRAY_STAINED_GLASS_PANE).hideTooltip().element()));
-                ui.slot(11, MapPictureItem.of(ui.computed(() -> stripe(seconds.get())))
-                        .look(ItemBuilder.of(Material.FILLED_MAP)
-                                .name(Component.text("Moving picture", NamedTextColor.AQUA))
-                                .build()), 1);
                 ui.slot(15, Item.of(ui.computed(() -> lockItem(unlocked.get())))
                         .with(Item.onClick(click -> unlocked.update(open -> !open))), 1);
 
@@ -64,18 +54,6 @@ public final class PacketScenario implements Scenario {
             return;
         }
         SCREEN.open(context.player());
-    }
-
-    private static @NotNull MapPicture stripe(int seconds) {
-        byte[] colors = new byte[MapPicture.SIZE * MapPicture.SIZE];
-        int start = seconds * STRIPE_WIDTH % MapPicture.SIZE;
-        for (int y = 0; y < MapPicture.SIZE; y++) {
-            for (int x = 0; x < MapPicture.SIZE; x++) {
-                boolean inStripe = Math.floorMod(x - start, MapPicture.SIZE) < STRIPE_WIDTH;
-                colors[y * MapPicture.SIZE + x] = inStripe ? STRIPE : BACKGROUND;
-            }
-        }
-        return MapPicture.of(colors);
     }
 
     private static @NotNull ItemStack lockItem(boolean unlocked) {

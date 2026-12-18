@@ -150,7 +150,8 @@ final class InventorySession implements MenuContext, InputHost {
         this.controls = support.createControls(this);
         scope.provide(ScreenNavigator.KEY, navigator);
         scope.provide(TextInput.KEY, new SessionTextInput(this, environment.inputs()));
-        scope.provide(ClientDisplay.KEY, new SessionClientDisplay(viewer, packets));
+        scope.provide(ClientDisplay.KEY, new SessionClientDisplay(viewer, packets, windowPackets,
+                environment.mapIds()));
     }
 
     /// Builds the session, runs the setup and opens the window, with nothing below it. **Viewer's thread only.**
@@ -207,6 +208,7 @@ final class InventorySession implements MenuContext, InputHost {
                 displaced.pausing = true;
                 displaced.pausingSilently = !announce;
             }
+            session.windowPackets.opening(session.window.current(), session::closeHeld);
             try {
                 viewer.openInventory(session.window.current());
             } finally {
@@ -216,6 +218,7 @@ final class InventorySession implements MenuContext, InputHost {
                 }
             }
             if (!session.window.isShowing()) {
+                session.windowPackets.hidden();
                 index.remove(session);
                 session.window.clear();
                 scope.close();
@@ -225,7 +228,6 @@ final class InventorySession implements MenuContext, InputHost {
                 return false;
             }
             session.opened = true;
-            session.showPackets();
             index.put(session);
             if (!session.wantedTitle.equals(session.shownTitle)) {
                 session.requestReopen();
@@ -295,12 +297,11 @@ final class InventorySession implements MenuContext, InputHost {
     @NotNull LowerInventory lowerInventory() {
         LowerInventory drawn = lower;
         if (drawn == null) {
-            drawn = new LowerInventory(scope, viewer, packets.require(), ItemCellTransparency.INSTANCE,
-                    environment.interest());
+            packets.require();
+            drawn = new LowerInventory(scope, viewer, ItemCellTransparency.INSTANCE, environment.interest(),
+                    (item, cell) -> windowPackets.showLower(cell, item));
             lower = drawn;
-            if (opened && !paused && window.isShowing()) {
-                drawn.show(window.current().getTopInventory().getSize());
-            }
+            windowPackets.lower(drawn, opened && !paused && window.isShowing() ? window.current() : null);
         }
         return drawn;
     }
@@ -944,6 +945,8 @@ final class InventorySession implements MenuContext, InputHost {
     ///
     /// @return whether the screen shows its new window
     private boolean reopenWindow() {
+        // The new window is the same kind as the old one, so the old view tells what its slots are.
+        windowPackets.opening(window.current(), this::closeHeld);
         boolean shown = window.reopen(shownTitle);
         if (isClosed()) {
             if (window.isShowing()) {
@@ -951,28 +954,15 @@ final class InventorySession implements MenuContext, InputHost {
             }
             return false;
         }
-        if (shown) {
-            showPackets();
+        if (!shown) {
+            windowPackets.hidden();
         }
         return shown;
-    }
-
-    /// The window shows: a locked screen holds it open on the client, and the lower inventory draws over it.
-    private void showPackets() {
-        windowPackets.shown(this::closeHeld);
-        LowerInventory drawn = lower;
-        if (drawn != null) {
-            drawn.show(window.current().getTopInventory().getSize());
-        }
     }
 
     /// The window went away, or another screen's window replaces it.
     private void hidePackets() {
         windowPackets.hidden();
-        LowerInventory drawn = lower;
-        if (drawn != null) {
-            drawn.hide();
-        }
     }
 
     private void followLock() {
@@ -986,10 +976,10 @@ final class InventorySession implements MenuContext, InputHost {
         windowPackets.locked(locked);
     }
 
-    /// The client closed the window while the screen was locked, and PacketEvents undid it. **Network thread.**
-    private void closeHeld() {
+    /// The client closed window `held` while the screen was locked, and PacketEvents undid it. **Network thread.**
+    private void closeHeld(@NotNull PacketHooks.Window held) {
         scope.domain().execute(() -> {
-            if (isClosed() || !window.isShowing()) {
+            if (isClosed() || !window.isShowing() || !windowPackets.isCurrent(held)) {
                 return;
             }
             // The lock may have opened since. Then the close the client asked for happens after all.

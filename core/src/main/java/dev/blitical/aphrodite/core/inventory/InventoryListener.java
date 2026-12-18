@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.core.inventory;
 import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
 import dev.blitical.aphrodite.core.inventory.input.PendingInputs;
+import dev.blitical.aphrodite.core.inventory.window.MapIds;
 import dev.blitical.aphrodite.event.lifecycle.CloseReason;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -49,12 +50,14 @@ final class InventoryListener implements Listener {
     private final @NotNull ScreenGuard<InventorySession> guard;
     private final @NotNull SessionIndex index;
     private final @NotNull PendingInputs inputs;
+    private final @NotNull MapIds mapIds;
 
     InventoryListener(@NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index,
-            @NotNull PendingInputs inputs) {
+            @NotNull PendingInputs inputs, @NotNull MapIds mapIds) {
         this.guard = Objects.requireNonNull(guard, "guard");
         this.index = Objects.requireNonNull(index, "index");
         this.inputs = Objects.requireNonNull(inputs, "inputs");
+        this.mapIds = Objects.requireNonNull(mapIds, "mapIds");
     }
 
     /// First, so no other plugin acts on a sign that only exists for the question.
@@ -159,6 +162,7 @@ final class InventoryListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(@NotNull PlayerQuitEvent event) {
         inputs.forget(event.getPlayer().getUniqueId());
+        mapIds.forget(event.getPlayer().getUniqueId());
         for (InventorySession session : index.waitingFor(event.getPlayer())) {
             if (session.endWaiting(CloseReason.DISCONNECT)) {
                 index.remove(session);

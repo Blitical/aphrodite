@@ -5,28 +5,33 @@ import dev.blitical.aphrodite.inventory.display.ClientDisplay;
 import dev.blitical.aphrodite.inventory.display.GhostRecipe;
 import dev.blitical.aphrodite.inventory.display.MapPicture;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
-/// The [ClientDisplay] of one screen.
-///
-/// Map ids count down from the largest id, which real maps, counting up from 0, never reach.
+/// The [ClientDisplay] of one screen. Ghost recipes stay with the screen, so each of its windows shows them.
 public final class SessionClientDisplay implements ClientDisplay {
-
-    private static final @NotNull AtomicInteger NEXT_MAP_ID = new AtomicInteger(Integer.MAX_VALUE);
 
     private final @NotNull Player viewer;
     private final @NotNull PacketFeatures packets;
+    private final @NotNull SessionPackets windows;
+    private final @NotNull MapIds mapIds;
 
-    public SessionClientDisplay(@NotNull Player viewer, @NotNull PacketFeatures packets) {
+    public SessionClientDisplay(@NotNull Player viewer, @NotNull PacketFeatures packets,
+            @NotNull SessionPackets windows, @NotNull MapIds mapIds) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
         this.packets = Objects.requireNonNull(packets, "packets");
+        this.windows = Objects.requireNonNull(windows, "windows");
+        this.mapIds = Objects.requireNonNull(mapIds, "mapIds");
     }
 
     @Override
     public int reserveMapId() {
-        return NEXT_MAP_ID.getAndDecrement();
+        return mapIds.reserve(viewer.getUniqueId());
+    }
+
+    @Override
+    public void releaseMapId(int mapId) {
+        mapIds.release(viewer.getUniqueId(), mapId);
     }
 
     @Override
@@ -36,7 +41,7 @@ public final class SessionClientDisplay implements ClientDisplay {
 
     @Override
     public void showGhostRecipe(@NotNull GhostRecipe recipe) {
-        packets.require().showGhostRecipe(viewer, recipe.width(), recipe.height(), recipe.ingredients(),
-                recipe.result());
+        packets.require();
+        windows.ghost(recipe);
     }
 }
