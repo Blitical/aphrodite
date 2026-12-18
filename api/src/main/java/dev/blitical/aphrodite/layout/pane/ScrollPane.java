@@ -5,6 +5,7 @@ import dev.blitical.aphrodite.layout.Canvas;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
+import dev.blitical.aphrodite.layout.navigation.ScrollState;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
@@ -36,6 +37,17 @@ public record ScrollPane<C>(@NotNull Pane<C> content, @NotNull Area contentArea,
     public static <C> @NotNull ScrollPane<C> of(@NotNull Pane<C> content, @NotNull Area contentArea,
             @NotNull Signal<Position> scroll) {
         return new ScrollPane<>(content, contentArea, scroll);
+    }
+
+    /// A window onto `content` that **follows `scroll`**, and tells it how big the window is, so scroll buttons know
+    /// where the end is.
+    public static <C> @NotNull Pane<C> of(@NotNull Pane<C> content, @NotNull ScrollState scroll) {
+        Objects.requireNonNull(content, "content");
+        Objects.requireNonNull(scroll, "scroll");
+        return canvas -> {
+            scroll.window(canvas.area());
+            of(content, scroll.content(), scroll.position()).mount(canvas);
+        };
     }
 
     @Override
