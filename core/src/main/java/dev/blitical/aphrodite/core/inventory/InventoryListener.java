@@ -101,8 +101,7 @@ final class InventoryListener implements Listener {
     /// Last, so the screen's own close handlers and other plugins still find the screen open.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onClose(@NotNull InventoryCloseEvent event) {
-        if (index.find(event.getPlayer(), event.getView()) instanceof InventorySession session
-                && !session.isReopening()) {
+        if (index.find(event.getPlayer(), event.getView()) instanceof InventorySession session) {
             boolean ended = false;
             try {
                 ended = session.handleClose(CloseReasons.of(event.getReason()));
@@ -118,10 +117,11 @@ final class InventoryListener implements Listener {
     /// A locked screen waiting a tick to open again has no window the game could close, so it ends here.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(@NotNull PlayerQuitEvent event) {
-        if (index.latest(event.getPlayer()) instanceof InventorySession session
-                && session.endWaiting(CloseReason.DISCONNECT)) {
-            index.remove(session);
-            guard.release(session);
+        for (InventorySession session : index.waitingFor(event.getPlayer())) {
+            if (session.endWaiting(CloseReason.DISCONNECT)) {
+                index.remove(session);
+                guard.release(session);
+            }
         }
     }
 

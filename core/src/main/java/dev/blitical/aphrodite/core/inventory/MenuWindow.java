@@ -174,9 +174,10 @@ final class MenuWindow {
             top.setItem(result, rendered[result]);
         }
 
-        clear();
+        // Detached first: clearing a crafting grid lets other plugins react, and nothing may write it back.
         detached = true;
         replacement = next;
+        clear();
         try {
             viewer.openInventory(next);
         } finally {
@@ -185,6 +186,17 @@ final class MenuWindow {
             detached = false;
         }
         return isShowing();
+    }
+
+    /// Whether a result computed for `other` may be replaced with the rendered one: only for the window being
+    /// swapped in, or for the shown window while it isn't detached.
+    boolean isWritable(@NotNull InventoryView other) {
+        Inventory top = other.getTopInventory();
+        InventoryView next = replacement;
+        if (next != null) {
+            return next.getTopInventory().equals(top);
+        }
+        return !detached && view.peek().map(own -> own.getTopInventory().equals(top)).orElse(false);
     }
 
     /// Empties the window, so closing it gives nothing back to the player.

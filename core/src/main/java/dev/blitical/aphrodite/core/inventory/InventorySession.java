@@ -332,6 +332,9 @@ final class InventorySession implements MenuContext {
     /// **Only the screen on top navigates**, one step at a time: a screen that paused, ended or is navigating already
     /// drops the action, so two pushes from one click open one screen.
     void navigate(@NotNull Runnable action) {
+        if (paused || relocking || navigating || isClosed()) {
+            return;
+        }
         if (dispatching > 0 || !opened) {
             scope.domain().executeLater(1, () -> navigateNow(action));
         } else {
@@ -353,34 +356,51 @@ final class InventorySession implements MenuContext {
         }
     }
 
-    /// Shows this screen again if it paused for an opening that then failed. If that fails too, the stack ends.
+    /// Shows this screen again if it paused for an opening that then failed. If another plugin refuses that too,
+    /// **the stack ends**, since nothing else could show.
     void restore() {
-        if (paused && !isClosed()) {
-            resume();
+        if (paused && !isClosed() && !resume()) {
+            paused = false;
+            finishClose(CloseReason.PLUGIN);
         }
     }
 
-    /// Brings this paused screen back over whatever the viewer looks at, with the same items and state.
+    /// Brings this paused screen back over whatever the viewer looks at, with the same state.
     ///
-    /// @return whether it shows again. If another plugin refused it, it closed and **ended the screens below**.
+    /// - What changed while it was paused is **drawn before the window opens**, so it opens up to date.
+    /// - If another plugin refuses the window, it **stays paused**, frozen again if it was.
+    ///
+    /// @return whether it shows again
     boolean resume() {
         if (isClosed() || !paused) {
+            return false;
+        }
+        boolean frozen = gate != null && gate.isPaused();
+        if (gate != null) {
+            gate.resume();
+        }
+        environment.reactive().flush(scope.domain());
+        if (isClosed()) {
+            return false;
+        }
+
+        SessionIndex index = environment.index();
+        index.opening(this);
+        shownTitle = wantedTitle;
+        if (!reopenWindow()) {
+            index.remove(this);
+            if (!isClosed()) {
+                window.detach();
+                window.clear();
+                if (frozen) {
+                    gate.pause();
+                }
+            }
             return false;
         }
         paused = false;
         boolean announced = pauseAnnounced;
         pauseAnnounced = false;
-        if (gate != null) {
-            gate.resume();
-        }
-        SessionIndex index = environment.index();
-        index.opening(this);
-        shownTitle = wantedTitle;
-        if (!window.reopen(shownTitle)) {
-            index.remove(this);
-            finishClose(CloseReason.PLUGIN);
-            return false;
-        }
         index.put(this);
         if (announced) {
             broadcast(new ScreenResumeEvent(viewer));
@@ -499,7 +519,8 @@ final class InventorySession implements MenuContext {
     ///
     /// @return whether the session ended, so it can be forgotten
     boolean handleClose(@NotNull CloseReason reason) {
-        if (isReopening()) {
+        // Swapping its own window closes the old one for the new one. Anything else on the way, like a death, counts.
+        if (isReopening() && reason == CloseReason.OPENED_OTHER) {
             return false;
         }
         if (isClosed()) {
@@ -520,6 +541,7 @@ final class InventorySession implements MenuContext {
             broadcast(new ScreenCloseBlockedEvent(viewer, actual));
             if (lock.tryReopen()) {
                 relocking = true;
+                environment.index().waiting(this);
                 scope.domain().executeLater(1, this::relock);
                 return false;
             }
@@ -538,6 +560,7 @@ final class InventorySession implements MenuContext {
             return false;
         }
         relocking = false;
+        environment.index().notWaiting(this);
         finishClose(reason);
         return true;
     }
@@ -557,12 +580,18 @@ final class InventorySession implements MenuContext {
 
     /// Puts the rendered result back after the window computed its own.
     void handlePrepare(@NotNull PrepareResultEvent event) {
+        if (!window.isWritable(event.getView())) {
+            return;
+        }
         event.setResult(window.renderedResult());
         handleMenuEvent(event);
     }
 
     /// Puts the rendered result back after a crafting table computed its own.
     void handlePrepare(@NotNull PrepareItemCraftEvent event) {
+        if (!window.isWritable(event.getView())) {
+            return;
+        }
         event.getInventory().setResult(window.renderedResult());
         handleMenuEvent(event);
     }
@@ -609,6 +638,7 @@ final class InventorySession implements MenuContext {
     private void finishClose(@NotNull CloseReason reason) {
         boolean endsStack = !handingOff && !paused;
         closing = true;
+        environment.index().notWaiting(this);
         window.detach();
         try {
             broadcast(new ScreenCloseEvent(viewer, reason));
@@ -681,6 +711,7 @@ final class InventorySession implements MenuContext {
     /// without a strict lock.
     private void relock() {
         relocking = false;
+        environment.index().notWaiting(this);
         if (isClosed()) {
             return;
         }
@@ -697,10 +728,10 @@ final class InventorySession implements MenuContext {
         SessionIndex index = environment.index();
         index.opening(this);
         shownTitle = wantedTitle;
-        if (window.reopen(shownTitle)) {
+        if (reopenWindow()) {
             index.put(this);
             lock.reopened();
-        } else {
+        } else if (!isClosed()) {
             index.remove(this);
             finishClose(CloseReason.PLUGIN);
         }
@@ -738,6 +769,21 @@ final class InventorySession implements MenuContext {
         }
     }
 
+    /// Opens a new window with the shown title. **If the screen ended while the window swapped**, like through a
+    /// death in another plugin's close listener, the new window closes again.
+    ///
+    /// @return whether the screen shows its new window
+    private boolean reopenWindow() {
+        boolean shown = window.reopen(shownTitle);
+        if (isClosed()) {
+            if (window.isShowing()) {
+                closeWindow(CloseReason.SCREEN);
+            }
+            return false;
+        }
+        return shown;
+    }
+
     private void followTitle() {
         wantedTitle = titleSource.get().get();
         if (opened && !wantedTitle.equals(shownTitle)) {
@@ -766,7 +812,7 @@ final class InventorySession implements MenuContext {
 
         reopenWanted = false;
         shownTitle = wantedTitle;
-        if (!window.reopen(shownTitle)) {
+        if (!reopenWindow() && !isClosed()) {
             // Another plugin refused the new window. Paper already closed the old one, so the screen closes too.
             finishClose(CloseReason.PLUGIN);
         }

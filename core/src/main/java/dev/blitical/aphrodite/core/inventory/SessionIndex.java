@@ -1,7 +1,9 @@
 package dev.blitical.aphrodite.core.inventory;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.entity.HumanEntity;
@@ -18,6 +20,25 @@ final class SessionIndex {
 
     private final @NotNull Map<UUID, InventorySession> sessions = new ConcurrentHashMap<>();
     private final @NotNull Map<UUID, InventorySession> opening = new ConcurrentHashMap<>();
+    private final @NotNull Map<UUID, Set<InventorySession>> waiting = new ConcurrentHashMap<>();
+
+    /// Remembers a screen without a window that still waits for something, so quitting can end it.
+    void waiting(@NotNull InventorySession session) {
+        waiting.computeIfAbsent(session.viewer().getUniqueId(), id -> ConcurrentHashMap.newKeySet()).add(session);
+    }
+
+    void notWaiting(@NotNull InventorySession session) {
+        waiting.computeIfPresent(session.viewer().getUniqueId(), (id, sessions) -> {
+            sessions.remove(session);
+            return sessions.isEmpty() ? null : sessions;
+        });
+    }
+
+    /// The screens of `viewer` without a window that still wait for something.
+    @NotNull List<InventorySession> waitingFor(@NotNull HumanEntity viewer) {
+        Set<InventorySession> sessions = waiting.get(viewer.getUniqueId());
+        return sessions == null ? List.of() : List.copyOf(sessions);
+    }
 
     void opening(@NotNull InventorySession session) {
         opening.put(session.viewer().getUniqueId(), session);

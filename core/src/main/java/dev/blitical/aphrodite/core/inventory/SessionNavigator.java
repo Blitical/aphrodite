@@ -60,8 +60,11 @@ final class SessionNavigator implements ScreenNavigator {
         Objects.requireNonNull(screen, "screen");
         ensureOwnerThread();
         session.navigate(() -> {
-            boolean replaced = InventorySession.open(session.environment(), screen, session.viewer(),
-                    session.openBelow(), session.resultSink(), session, false);
+            // The result goes to the screen that asked for it. If that one ended, nobody hears it.
+            InventorySession below = session.openBelow();
+            Consumer<Object> sink = below == session.parent() ? session.resultSink() : null;
+            boolean replaced = InventorySession.open(session.environment(), screen, session.viewer(), below, sink,
+                    session, false);
             if (replaced) {
                 session.endPaused();
             }
@@ -122,8 +125,8 @@ final class SessionNavigator implements ScreenNavigator {
 
     /// Brings `target` back over this screen, then ends every screen from this one down to `target`.
     ///
-    /// If another plugin refuses `target`'s window, `target` ends with the screens below it, and this screen shows
-    /// again.
+    /// If another plugin refuses `target`'s window, the stack stays as it was: `target` stays paused, and this screen
+    /// shows again.
     private void returnTo(@NotNull InventorySession target) {
         if (!session.stepAside(target::resume)) {
             session.restore();
