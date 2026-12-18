@@ -25,6 +25,7 @@ include(
     "api",
     "core",
     "kotlin",
+    "kotlin-coroutines",
     "plugin",
     "testkit",
 )

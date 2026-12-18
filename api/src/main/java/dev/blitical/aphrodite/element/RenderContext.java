@@ -18,6 +18,15 @@ public interface RenderContext extends Scope {
     /// The player this render is for. Each viewer of a screen gets its own render.
     @NotNull Player viewer();
 
+    /// A context for a **part of this render that can end early**, like a step that waits for one click.
+    ///
+    /// - Its state lives in a child scope, so closing it closes everything created in it.
+    /// - Its event handlers listen here, and **go quiet once it closes**.
+    /// - Close it when the part is done. It also closes with this context.
+    default @NotNull RenderContext branch() {
+        return new BranchContext(this, child());
+    }
+
     /// Calls `handler` for events of `type` aimed at this element, or sent to the whole screen.
     ///
     /// - **`type` can be any event class**: your own [dev.blitical.aphrodite.event.ViewerEvent]s, Bukkit events, or
