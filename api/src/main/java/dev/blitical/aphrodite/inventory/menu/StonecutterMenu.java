@@ -31,6 +31,7 @@ public interface StonecutterMenu extends MenuControls {
     /// - The game only lists options while [MenuSlots.Stonecutter#INPUT] holds an item.
     /// - Only this player sees them. Their real recipe list comes back when the screen closes.
     /// - The result slot shows whatever you render there, not the picked option.
+    /// - **At most 128 options** are shown, because the game can't pick past that. Extra ones are left out.
     ///
     /// @throws IllegalStateException if PacketEvents is missing (also logged as severe), or if called from another
     ///         thread

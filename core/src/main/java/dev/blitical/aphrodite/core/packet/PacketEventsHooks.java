@@ -16,6 +16,7 @@ import com.github.retrooper.packetevents.protocol.recipe.display.slot.ItemStackS
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientClickWindowButton;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDeclareRecipes;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerOpenWindow;
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,11 +38,14 @@ import org.jetbrains.annotations.Nullable;
 /// - The recipes the server sends each player are **remembered**, so a replaced stonecutter list can be put back.
 ///   Players whose recipes were sent before this started get everyone's recipes resent instead.
 /// - Packets Aphrodite sends itself skip every listener, so they are never remembered as the real ones.
+/// - Each player's **open window** is remembered, so a button clicked in a window that was already replaced is left to
+///   the server, which ignores it.
 final class PacketEventsHooks implements PacketHooks, AutoCloseable {
 
     private final @NotNull Plugin host;
     private final @NotNull Map<UUID, Recipes> recipes = new ConcurrentHashMap<>();
     private final @NotNull Map<UUID, IntConsumer> buttons = new ConcurrentHashMap<>();
+    private final @NotNull Map<UUID, Integer> windows = new ConcurrentHashMap<>();
     private final @NotNull PacketListenerCommon listener;
 
     PacketEventsHooks(@NotNull Plugin host) {
@@ -101,11 +105,15 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
         @Override
         public void onPacketSend(@NotNull PacketSendEvent event) {
             UUID id = event.getUser().getUUID();
-            if (event.getPacketType() != PacketType.Play.Server.DECLARE_RECIPES || id == null) {
+            if (id == null) {
                 return;
             }
-            WrapperPlayServerDeclareRecipes packet = new WrapperPlayServerDeclareRecipes(event);
-            recipes.put(id, new Recipes(copy(packet.getItemSets()), copy(packet.getStonecutterRecipes())));
+            if (event.getPacketType() == PacketType.Play.Server.OPEN_WINDOW) {
+                windows.put(id, new WrapperPlayServerOpenWindow(event).getContainerId());
+            } else if (event.getPacketType() == PacketType.Play.Server.DECLARE_RECIPES) {
+                WrapperPlayServerDeclareRecipes packet = new WrapperPlayServerDeclareRecipes(event);
+                recipes.put(id, new Recipes(copy(packet.getItemSets()), copy(packet.getStonecutterRecipes())));
+            }
         }
 
         @Override
@@ -115,9 +123,14 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
                 return;
             }
             IntConsumer action = buttons.get(id);
-            if (action != null) {
+            if (action == null) {
+                return;
+            }
+            WrapperPlayClientClickWindowButton packet = new WrapperPlayClientClickWindowButton(event);
+            Integer open = windows.get(id);
+            if (open == null || open == packet.getWindowId()) {
                 event.setCancelled(true);
-                action.accept(new WrapperPlayClientClickWindowButton(event).getButtonId());
+                action.accept(packet.getButtonId());
             }
         }
 
@@ -127,6 +140,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
             if (id != null) {
                 recipes.remove(id);
                 buttons.remove(id);
+                windows.remove(id);
             }
         }
 

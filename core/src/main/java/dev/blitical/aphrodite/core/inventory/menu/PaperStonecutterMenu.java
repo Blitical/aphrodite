@@ -24,6 +24,7 @@ import org.jetbrains.annotations.Nullable;
 /// - The client only rebuilds its list when the input item's type changes, so after new options the input is
 ///   **briefly emptied and put back**.
 /// - Button clicks are taken from the network and never reach the server, which would pick a real recipe instead.
+/// - Only the first [PacketHooks#MAX_STONECUTTER_OPTIONS] options are shown, because the client can't pick more.
 final class PaperStonecutterMenu implements StonecutterMenu {
 
     private final @NotNull MenuContext context;
@@ -77,13 +78,17 @@ final class PaperStonecutterMenu implements StonecutterMenu {
 
     private void pick(int button) {
         List<ItemStack> current = shown;
-        if (!context.scope().isClosed() && current != null && button >= 0 && button < current.size()) {
+        InventoryView view = context.view().peek().orElse(null);
+        if (context.scope().isClosed() || current == null || view == null || button < 0 || button >= current.size()) {
+            return;
+        }
+        if (context.viewer().getOpenInventory().getTopInventory().equals(view.getTopInventory())) {
             pickActions.run(button);
         }
     }
 
     private void show(@NotNull PacketHooks packets, @NotNull InventoryView view, @NotNull List<ItemStack> current) {
-        shown = List.copyOf(current);
+        shown = List.copyOf(current.subList(0, Math.min(current.size(), PacketHooks.MAX_STONECUTTER_OPTIONS)));
         Inventory top = view.getTopInventory();
         ItemStack input = top.getItem(MenuSlots.Stonecutter.INPUT);
         shownInput = typeOf(input);

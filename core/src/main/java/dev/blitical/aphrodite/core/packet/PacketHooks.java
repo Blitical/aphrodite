@@ -12,15 +12,18 @@ import org.jetbrains.annotations.NotNull;
 /// Get it from [PacketFeatures#require()], which fails if PacketEvents is missing.
 public interface PacketHooks {
 
-    /// Sends `viewer` a stonecutter recipe list of only `options`, all for input items of type `input`. Viewer's
-    /// thread only.
+    /// The most stonecutter options a client can pick, because it sends the picked index as a signed byte.
+    int MAX_STONECUTTER_OPTIONS = 128;
+
+    /// Sends `viewer` a stonecutter recipe list of only `options`, all for input items of type `input`. At most
+    /// [#MAX_STONECUTTER_OPTIONS] are given. Viewer's thread only.
     void showStonecutterOptions(@NotNull Player viewer, @NotNull Material input, @NotNull List<ItemStack> options);
 
     /// Sends `viewer` the server's real stonecutter recipes again. Viewer's thread only.
     void restoreStonecutterRecipes(@NotNull Player viewer);
 
-    /// Runs `action` with each window button `viewer` clicks, **on a network thread**, instead of letting the server
-    /// handle the click. Close the result to stop.
+    /// Runs `action` with each button `viewer` clicks in their open window, **on a network thread**, instead of
+    /// letting the server handle the click. Close the result to stop.
     @NotNull Hook onMenuButton(@NotNull Player viewer, @NotNull IntConsumer action);
 
     /// One registration with [PacketHooks]. Closing twice does nothing.
