@@ -43,13 +43,13 @@ public final class NavButtons {
     /// Goes to the first page. Hidden while it shows.
     public static @NotNull NavButton first(@NotNull PageState pages, @NotNull ItemStack icon) {
         Objects.requireNonNull(pages, "pages");
-        return paging(pages, pages.hasPrevious(), pages::first, null, icon);
+        return paging(pages, pages.hasEarlier(), pages::first, null, icon);
     }
 
     /// Goes to the last page. Hidden while it shows.
     public static @NotNull NavButton last(@NotNull PageState pages, @NotNull ItemStack icon) {
         Objects.requireNonNull(pages, "pages");
-        return paging(pages, pages.hasNext(), pages::last, null, icon);
+        return paging(pages, pages.hasLater(), pages::last, null, icon);
     }
 
     /// Scrolls one step `direction`. **Shift-click scrolls all the way.**
@@ -58,7 +58,7 @@ public final class NavButtons {
         Objects.requireNonNull(scroll, "scroll");
         Objects.requireNonNull(direction, "direction");
         return new NavButton(scroll.canScroll(direction), () -> scroll.scroll(direction),
-                () -> scroll.scrollToEnd(direction), icon, UnaryOperator.identity(), null, Feedback.CLICK);
+                () -> scroll.scrollToEnd(direction), icon, UnaryOperator.identity(), null, true, Feedback.CLICK);
     }
 
     /// Selects `tab`. While `tab` is selected, `icon` **shimmers**.
@@ -70,7 +70,7 @@ public final class NavButtons {
                 item.setData(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, true);
             }
             return item;
-        }, null, Feedback.PAGE);
+        }, null, true, Feedback.PAGE);
     }
 
     /// Selects `tab`, showing `selected` while it is selected and `unselected` otherwise.
@@ -80,17 +80,17 @@ public final class NavButtons {
         Objects.requireNonNull(tab, "tab");
         ItemStack chosen = selected.clone();
         return new NavButton(Signal.constant(true), () -> tabs.select(tab), null, unselected,
-                item -> tabs.isSelected(tab) ? chosen.clone() : item, null, Feedback.PAGE);
+                item -> tabs.isSelected(tab) ? chosen.clone() : item, null, true, Feedback.PAGE);
     }
 
     /// A button running `action` while `usable` is `true`, for moving through anything else.
     public static @NotNull NavButton action(@NotNull Signal<Boolean> usable, @NotNull Runnable action,
             @NotNull ItemStack icon) {
-        return new NavButton(usable, action, null, icon, UnaryOperator.identity(), null, Feedback.CLICK);
+        return new NavButton(usable, action, null, icon, UnaryOperator.identity(), null, true, Feedback.CLICK);
     }
 
     private static @NotNull NavButton paging(@NotNull PageState pages, @NotNull Signal<Boolean> usable,
             @NotNull Runnable step, @Nullable Runnable jump, @NotNull ItemStack icon) {
-        return new NavButton(usable, step, jump, icon, PageLabels.of(pages, icon), null, Feedback.PAGE);
+        return new NavButton(usable, step, jump, icon, PageLabels.of(pages, icon), null, true, Feedback.PAGE);
     }
 }

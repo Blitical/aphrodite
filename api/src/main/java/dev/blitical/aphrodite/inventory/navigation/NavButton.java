@@ -31,17 +31,25 @@ import org.jetbrains.annotations.Nullable;
 /// @param jump what a shift-click does, or `null` to do the same as a click
 /// @param icon the item it shows, passed through `decorate` first
 /// @param decorate changes the item while it is shown, reading signals, like filling in the page number
-/// @param unusable what it shows while it can't act, or `null` to hide
+/// @param disabledIcon what it shows while it can't act, or `null` for its own item
+/// @param hidesWhenUnusable whether it passes while it can't act, instead of showing anything
 /// @param sound what it plays when it acts, or `null` for silence
 public record NavButton(@NotNull Signal<Boolean> usable, @NotNull Runnable step, @Nullable Runnable jump,
-        @NotNull ItemStack icon, @NotNull UnaryOperator<ItemStack> decorate, @Nullable ItemCell unusable,
-        @Nullable Sound sound) implements Element<ItemCell> {
+        @NotNull ItemStack icon, @NotNull UnaryOperator<ItemStack> decorate, @Nullable ItemStack disabledIcon,
+        boolean hidesWhenUnusable, @Nullable Sound sound) implements Element<ItemCell> {
 
     public NavButton {
         Objects.requireNonNull(usable, "usable");
         Objects.requireNonNull(step, "step");
         icon = Objects.requireNonNull(icon, "icon").clone();
         Objects.requireNonNull(decorate, "decorate");
+        disabledIcon = disabledIcon == null ? null : disabledIcon.clone();
+    }
+
+    /// A copy of what it shows while it can't act, or `null`.
+    @Override
+    public @Nullable ItemStack disabledIcon() {
+        return disabledIcon == null ? null : disabledIcon.clone();
     }
 
     /// A copy of the item it shows.
@@ -52,17 +60,17 @@ public record NavButton(@NotNull Signal<Boolean> usable, @NotNull Runnable step,
 
     /// This button, showing `item` while it can't act.
     public @NotNull NavButton disabled(@NotNull ItemStack item) {
-        return new NavButton(usable, step, jump, icon, decorate, ItemCell.item(item), sound);
+        return new NavButton(usable, step, jump, icon, decorate, Objects.requireNonNull(item, "item"), false, sound);
     }
 
     /// This button, showing its own item even while it can't act. Clicks then do nothing.
     public @NotNull NavButton alwaysShown() {
-        return new NavButton(usable, step, jump, icon, decorate, ItemCell.item(icon), sound);
+        return new NavButton(usable, step, jump, icon, decorate, null, false, sound);
     }
 
     /// This button, playing `played` when it acts, or nothing if `null`.
     public @NotNull NavButton sound(@Nullable Sound played) {
-        return new NavButton(usable, step, jump, icon, decorate, unusable, played);
+        return new NavButton(usable, step, jump, icon, decorate, disabledIcon, hidesWhenUnusable, played);
     }
 
     @Override
@@ -77,7 +85,12 @@ public record NavButton(@NotNull Signal<Boolean> usable, @NotNull Runnable step,
             }
             return Propagation.CONSUME;
         });
-        ItemCell hidden = unusable == null ? ItemCell.pass() : unusable;
-        return context.computed(() -> usable.get() ? ItemCell.item(decorate.apply(icon.clone())) : hidden);
+        ItemCell disabled = disabledIcon == null ? null : ItemCell.item(disabledIcon);
+        return context.computed(() -> {
+            if (usable.get() || !hidesWhenUnusable && disabled == null) {
+                return ItemCell.item(decorate.apply(icon.clone()));
+            }
+            return disabled == null ? ItemCell.pass() : disabled;
+        });
     }
 }

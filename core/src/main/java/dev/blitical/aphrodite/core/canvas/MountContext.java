@@ -7,6 +7,7 @@ import dev.blitical.aphrodite.core.reactive.ForwardingScope;
 import dev.blitical.aphrodite.element.RenderContext;
 import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.ListenOptions;
+import dev.blitical.aphrodite.event.Propagation;
 import dev.blitical.aphrodite.reactive.Scope;
 import java.util.Objects;
 import org.bukkit.entity.Player;
@@ -18,16 +19,19 @@ import org.jetbrains.annotations.NotNull;
 ///   broadcast chain, for events sent to the whole screen. Even targeted event types can arrive that way, when a
 ///   resolver sends them to the whole screen.
 /// - It holds a lease on the bridge channel for its type while it lasts, so bridges subscribe only to what is used.
+/// - **Whole-screen events skip it while its layer is hidden**, like a tab kept alive in the background.
 public class MountContext extends ForwardingScope implements RenderContext {
 
     private final @NotNull MountEnvironment<?> environment;
     private final @NotNull HandlerChain handlers;
+    private final @NotNull LayerActivity activity;
 
     public MountContext(@NotNull Scope scope, @NotNull MountEnvironment<?> environment,
-            @NotNull HandlerChain handlers) {
+            @NotNull HandlerChain handlers, @NotNull LayerActivity activity) {
         super(scope);
         this.environment = Objects.requireNonNull(environment, "environment");
         this.handlers = Objects.requireNonNull(handlers, "handlers");
+        this.activity = Objects.requireNonNull(activity, "activity");
     }
 
     @Override
@@ -48,7 +52,9 @@ public class MountContext extends ForwardingScope implements RenderContext {
             Object channel = lease.channel();
             HandlerChain broadcast = environment.broadcast();
             Subscription<E> local = handlers.add(type, channel, handler);
-            Subscription<E> shared = broadcast.add(type, channel, handler);
+            Subscription<E> shared = broadcast.add(type, channel, (event, delivery) -> activity.isActive()
+                    ? handler.handle(event, delivery)
+                    : Propagation.PASS);
             onCleanup(() -> {
                 unsubscribe(local, shared);
                 lease.release();
@@ -57,6 +63,10 @@ public class MountContext extends ForwardingScope implements RenderContext {
             lease.release();
             throw exception;
         }
+    }
+
+    public final @NotNull LayerActivity activity() {
+        return activity;
     }
 
     public final @NotNull HandlerChain handlers() {

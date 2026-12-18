@@ -26,11 +26,11 @@ public record RegionPane<C>(@NotNull List<Position> cells, @NotNull Pane<C> cont
 
     @Override
     public void mount(@NotNull Canvas<C> canvas) {
-        Position[] inside = cells.stream()
+        List<Position> inside = cells.stream()
                 .filter(cell -> canvas.area().contains(cell.x(), cell.y()))
-                .toArray(Position[]::new);
-        if (inside.length > 0) {
-            content.mount(new RegionCanvas<>(canvas, inside));
+                .toList();
+        if (!inside.isEmpty()) {
+            content.mount(RegionCanvas.of(canvas, inside));
         }
     }
 }

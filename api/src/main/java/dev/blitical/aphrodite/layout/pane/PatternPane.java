@@ -56,6 +56,13 @@ public record PatternPane<C>(@NotNull List<String> rows, @NotNull Map<Character,
         }
     }
 
+    /// A pattern without regions.
+    ///
+    /// @throws IllegalArgumentException if `rows` is empty or every row is empty
+    public PatternPane(@NotNull List<String> rows, @NotNull Map<Character, Element<C>> bindings) {
+        this(rows, bindings, Map.of());
+    }
+
     /// @throws IllegalArgumentException if `rows` is empty or every row is empty
     public static <C> @NotNull PatternPane<C> of(@NotNull String @NotNull ... rows) {
         return new PatternPane<>(Arrays.asList(rows), Map.of(), Map.of());

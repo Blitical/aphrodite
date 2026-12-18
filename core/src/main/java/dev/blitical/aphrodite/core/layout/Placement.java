@@ -62,6 +62,11 @@ public final class Placement<C> implements LayerHandle {
         });
     }
 
+    /// Whether the layer is shown right now. **Untracked.**
+    public boolean isVisible() {
+        return visible.peek();
+    }
+
     @Override
     public void visible(boolean visible) {
         visibleWhen(visible ? SHOWN : HIDDEN);

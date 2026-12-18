@@ -51,8 +51,14 @@ public record PagedList<T, C>(@NotNull PageState pages, @NotNull Signal<List<T>>
 
     @Override
     public void mount(@NotNull Canvas<C> canvas) {
-        int perPage = Math.max(1, flow.capacity(canvas.area()));
-        pages.pageSize(perPage);
+        int capacity = flow.capacity(canvas.area());
+        Object binder = new Object();
+        pages.bind(binder, capacity);
+        canvas.onCleanup(() -> pages.unbind(binder));
+        if (capacity < 1) {
+            return;
+        }
+        int perPage = capacity;
         SwitchPane.<Integer, C>of(pages.current(), (page, context) -> {
             Signal<List<T>> slice = context.computed(() -> slice(items.get(), page, perPage));
             return ListPane.<T, C>ofItems(slice, key, render).flow(flow);
