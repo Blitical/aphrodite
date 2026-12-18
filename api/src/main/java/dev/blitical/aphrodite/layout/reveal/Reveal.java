@@ -10,8 +10,8 @@ import org.jetbrains.annotations.Nullable;
 /// - It starts again **each time the pane is placed**, so every page of a list animates in.
 /// - Covered cells pass, so the layers below show through, unless a [#placeholder(Object)] is set.
 /// - Covered cells **don't hear events** aimed at them.
-/// - [#guard(Class)] stops events of one type reaching elements under a placeholder. [#blocking()] stops them
-///   everywhere in the pane until the last wave shows.
+/// - [#guard(Class)] makes covered cells **swallow** events of one type, instead of letting them reach the layers
+///   below. [#blocking()] swallows them everywhere in the pane until the last wave shows.
 ///
 /// ```java
 /// ui.pane(shop.reveal(Item.reveal(2).order(RevealOrder.columns()).blocking()), Position.ORIGIN, Area.of(9, 5));

@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite.core.reactive;
 
+import dev.blitical.aphrodite.core.reactive.graph.PendingValue;
 import dev.blitical.aphrodite.core.reactive.graph.SignalNode;
 import dev.blitical.aphrodite.reactive.Resource;
 import dev.blitical.aphrodite.reactive.Scope;
@@ -13,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 /// The effect body behind [Scope#resource(Supplier)].
 ///
 /// - Each run starts a new load and bumps a generation number in a cleanup.
+/// - A loader that throws, or returns null, fails the load instead of the effect.
 /// - Results of **superseded loads**, or of loads finishing **after the scope closed**, are dropped on the owning
 ///   thread before they're written.
 final class ResourceLoader<T> implements Runnable {
@@ -36,7 +38,19 @@ final class ResourceLoader<T> implements Runnable {
         scope.onCleanup(invalidate);
         state.set(Resource.loading());
 
-        CompletableFuture<T> future = Objects.requireNonNull(loader.get(), "The resource loader returned null");
+        CompletableFuture<T> future;
+        try {
+            future = loader.get();
+        } catch (PendingValue waiting) {
+            throw waiting;
+        } catch (RuntimeException failure) {
+            state.set(new Resource.Failed<>(failure));
+            return;
+        }
+        if (future == null) {
+            state.set(new Resource.Failed<>(new NullPointerException("The resource loader returned null")));
+            return;
+        }
         future.whenComplete((result, error) -> deliver(token, result, error));
     }
 

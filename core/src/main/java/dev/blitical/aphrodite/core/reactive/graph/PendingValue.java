@@ -10,7 +10,7 @@ import org.jetbrains.annotations.NotNull;
 /// - It never reaches error reporting.
 /// - **User code catching `Throwable` inside a computed or effect can intercept it and must rethrow it**, as documented
 ///   on `Scope`.
-final class PendingValue extends RuntimeException {
+public final class PendingValue extends RuntimeException {
 
     static final @NotNull PendingValue INSTANCE = new PendingValue();
 

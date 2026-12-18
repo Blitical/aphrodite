@@ -178,6 +178,11 @@ abstract class ForwardingCanvas<C> implements Canvas<C> {
     protected record TrackedHandle(@NotNull LayerHandle handle, @NotNull MutableSignal<Position> at)
             implements LayerHandle {
 
+        protected TrackedHandle {
+            Objects.requireNonNull(handle, "handle");
+            Objects.requireNonNull(at, "at");
+        }
+
         @Override
         public void moveTo(int x, int y) {
             at.set(Position.of(x, y));

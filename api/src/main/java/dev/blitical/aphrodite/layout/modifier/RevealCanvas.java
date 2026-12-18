@@ -19,7 +19,11 @@ import org.jetbrains.annotations.Nullable;
 
 /// The canvas a revealing pane draws on: every element **stays covered until its wave shows**.
 ///
-/// Works like [MaskedCanvas], with a mask that shrinks over time. Nested panes get their own origin.
+/// - Works like [MaskedCanvas], with a mask that shrinks over time. Nested panes get their own origin.
+/// - Covered elements pass, so **they never hear targeted events**. The placeholder is a layer of its own on top,
+///   without handlers.
+/// - Guarded events are swallowed **at the pane's edge**, after every layer inside passed, so holes and covered cells
+///   can't be clicked through. While blocking, drawn elements swallow them before their own handlers too.
 final class RevealCanvas<C> extends ForwardingCanvas<C> {
 
     private final @NotNull Progress<C> progress;
@@ -28,8 +32,8 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
     private RevealCanvas(@NotNull Canvas<C> delegate, @NotNull Progress<C> progress,
             @NotNull Signal<Position> origin) {
         super(delegate);
-        this.progress = progress;
-        this.origin = origin;
+        this.progress = Objects.requireNonNull(progress, "progress");
+        this.origin = Objects.requireNonNull(origin, "origin");
     }
 
     static <C> @NotNull Pane<C> reveal(@NotNull Pane<C> pane, @NotNull Reveal<C> reveal) {
@@ -42,15 +46,16 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
     public @NotNull LayerHandle set(int x, int y, @NotNull Element<C> element, int z) {
         Objects.requireNonNull(element, "element");
         MutableSignal<Position> at = delegate.signal(Position.of(x, y));
-        C placeholder = progress.reveal().placeholder();
-        C covered = placeholder == null ? delegate.pass() : placeholder;
+        C pass = delegate.pass();
         Element<C> revealed = context -> {
             Class<?> guarded = progress.reveal().guarded();
-            if (guarded != null) {
-                guard(context, guarded, at);
+            if (guarded != null && progress.reveal().blocksUntilDone()) {
+                block(context, guarded);
             }
             Signal<C> output = element.render(context);
-            return context.computed(() -> progress.covers(origin.get().plus(at.get())) ? covered : output.get());
+            // Only flips once, so the element's output isn't read again on every wave.
+            Signal<Boolean> covered = context.computed(() -> progress.covers(origin.get().plus(at.get())));
+            return context.computed(() -> covered.get() ? pass : output.get());
         };
         return new TrackedHandle(delegate.set(x, y, revealed, z), at);
     }
@@ -71,13 +76,8 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
                 : handler.handle(event, delivery));
     }
 
-    private <E> void guard(@NotNull RenderContext context, @NotNull Class<E> type,
-            @NotNull Signal<Position> at) {
-        context.on(type, event -> blocks(at.peek()) ? Propagation.CONSUME : Propagation.PASS);
-    }
-
-    private boolean blocks(@NotNull Position cell) {
-        return progress.reveal().blocksUntilDone() ? !progress.isFinished() : isCovered(cell);
+    private <E> void block(@NotNull RenderContext context, @NotNull Class<E> type) {
+        context.on(type, event -> progress.isFinished() ? Propagation.PASS : Propagation.CONSUME);
     }
 
     private boolean isCovered(@NotNull Position cell) {
@@ -87,6 +87,12 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
     /// The animation one placed pane shares with all its nested panes.
     private record Progress<C>(@NotNull Reveal<C> reveal, @NotNull Area area, int waves,
             @NotNull MutableSignal<Integer> shown) {
+
+        private Progress {
+            Objects.requireNonNull(reveal, "reveal");
+            Objects.requireNonNull(area, "area");
+            Objects.requireNonNull(shown, "shown");
+        }
 
         boolean covers(@NotNull Position cell) {
             return isCovered(cell, shown.get());
@@ -107,6 +113,11 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
 
     private record RevealPane<C>(@NotNull Pane<C> pane, @NotNull Reveal<C> reveal) implements Pane<C> {
 
+        private RevealPane {
+            Objects.requireNonNull(pane, "pane");
+            Objects.requireNonNull(reveal, "reveal");
+        }
+
         @Override
         public void mount(@NotNull Canvas<C> canvas) {
             Area area = canvas.area();
@@ -122,7 +133,41 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
                 });
             }
             Progress<C> progress = new Progress<>(reveal, area, waves, shown);
+            Class<?> guarded = reveal.guarded();
+            if (guarded != null) {
+                guardEdge(canvas, guarded, progress);
+            }
             pane.mount(new RevealCanvas<>(canvas, progress, Signal.constant(Position.ORIGIN)));
+            C placeholder = reveal.placeholder();
+            if (placeholder != null) {
+                coverWith(canvas, placeholder, progress);
+            }
+        }
+
+        /// Swallows guarded events on covered cells, or on every cell while blocking, once the layers inside passed.
+        private static <C, E> void guardEdge(@NotNull Canvas<C> canvas, @NotNull Class<E> type,
+                @NotNull Progress<C> progress) {
+            canvas.onCell(type, (event, cell) -> {
+                boolean swallowed = progress.reveal().blocksUntilDone()
+                        ? !progress.isFinished()
+                        : progress.coversNow(cell);
+                return swallowed ? Propagation.CONSUME : Propagation.PASS;
+            });
+        }
+
+        /// Draws `placeholder` over every covered cell, as a layer of its own that hears nothing.
+        private static <C> void coverWith(@NotNull Canvas<C> canvas, @NotNull C placeholder,
+                @NotNull Progress<C> progress) {
+            C pass = canvas.pass();
+            for (int y = 0; y < canvas.height(); y++) {
+                for (int x = 0; x < canvas.width(); x++) {
+                    Position cell = Position.of(x, y);
+                    canvas.set(x, y, context -> {
+                        Signal<Boolean> covered = context.computed(() -> progress.covers(cell));
+                        return context.computed(() -> covered.get() ? placeholder : pass);
+                    }, Integer.MAX_VALUE);
+                }
+            }
         }
 
         @Override
@@ -148,6 +193,13 @@ final class RevealCanvas<C> extends ForwardingCanvas<C> {
     /// The origin is computed in the placed pane's own scope, so **removing the pane also drops it**.
     private record NestedPane<C>(@NotNull Pane<C> pane, @NotNull Progress<C> progress,
             @NotNull Signal<Position> parentOrigin, @NotNull Signal<Position> offset) implements Pane<C> {
+
+        private NestedPane {
+            Objects.requireNonNull(pane, "pane");
+            Objects.requireNonNull(progress, "progress");
+            Objects.requireNonNull(parentOrigin, "parentOrigin");
+            Objects.requireNonNull(offset, "offset");
+        }
 
         @Override
         public void mount(@NotNull Canvas<C> canvas) {
