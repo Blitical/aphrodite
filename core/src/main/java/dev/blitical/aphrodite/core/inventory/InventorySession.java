@@ -555,7 +555,7 @@ final class InventorySession implements MenuContext, InputHost {
         boolean stale = isOutdated(id) || isOutdated(cursorId);
 
         Click click = new Click(viewer, target, rawSlot, area, event.getClick(), event.getAction(),
-                event.getHotbarButton(), cursorId, stale);
+                event.getHotbarButton(), cursorId, stale, deniedBefore);
         int clicked = cell;
         Dispatch dispatch = new Dispatch(click, null, viewer, target, false, liveSlot(cell));
         dispatch(() -> canvas.dispatch(dispatch, clicked));
@@ -565,6 +565,7 @@ final class InventorySession implements MenuContext, InputHost {
     /// Cancels drags that touch the screen, and tells **each element they touch**. Drags only inside the viewer's own
     /// inventory are left alone.
     void handleDrag(@NotNull InventoryDragEvent event) {
+        boolean deniedBefore = event.isCancelled();
         InventoryView view = event.getView();
         Set<Integer> rawSlots = Set.copyOf(event.getRawSlots());
         List<Dispatch> touched = new ArrayList<>();
@@ -572,18 +573,25 @@ final class InventorySession implements MenuContext, InputHost {
         for (int rawSlot : rawSlots) {
             int windowSlot = window.windowSlot(view, rawSlot);
             if (windowSlot >= 0) {
-                touched.add(dragDispatch(event, rawSlots, rawSlot, windowSlot, cells));
+                touched.add(dragDispatch(event, rawSlots, rawSlot, windowSlot, cells, deniedBefore));
             }
         }
         if (touched.isEmpty()) {
             return;
         }
         event.setCancelled(true);
-        // Every target was found first, so a handler changing the screen can't redirect the rest of the drag.
+        // Every target and the element shown there were found first. A handler changing the screen, like switching
+        // tabs, skips the targets whose element went away instead of handing them to whatever shows there now.
+        Object[] owners = new Object[cells.size()];
+        for (int index = 0; index < owners.length; index++) {
+            owners[index] = canvas.ownerAt(cells.get(index));
+        }
         for (int index = 0; index < touched.size() && !isClosed(); index++) {
             Dispatch dispatch = touched.get(index);
             int cell = cells.get(index);
-            dispatch(() -> canvas.dispatch(dispatch, cell));
+            if (canvas.ownerAt(cell) == owners[index]) {
+                dispatch(() -> canvas.dispatch(dispatch, cell));
+            }
         }
     }
 
@@ -680,7 +688,7 @@ final class InventorySession implements MenuContext, InputHost {
 
     /// The dispatch of the drag over `rawSlot`, adding the cell it goes to onto `cells`.
     private @NotNull Dispatch dragDispatch(@NotNull InventoryDragEvent event, @NotNull Set<Integer> rawSlots,
-            int rawSlot, int windowSlot, @NotNull List<Integer> cells) {
+            int rawSlot, int windowSlot, @NotNull List<Integer> cells, boolean denied) {
         long id = ItemIds.read(event.getView().getItem(rawSlot));
         Target target = id == ItemIds.NONE ? Target.slot(rawSlot) : Target.item(id);
         RenderRecord record = id == ItemIds.NONE ? null : registry.find(id);
@@ -688,7 +696,7 @@ final class InventorySession implements MenuContext, InputHost {
         cells.add(cell);
 
         Drag drag = new Drag(viewer, target, rawSlot, rawSlots, event.getType(), event.getNewItems().get(rawSlot),
-                event.getOldCursor());
+                event.getOldCursor(), denied);
         return new Dispatch(drag, null, viewer, target, false, liveSlot(cell));
     }
 

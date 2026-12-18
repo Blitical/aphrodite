@@ -1,10 +1,12 @@
 package dev.blitical.aphrodite.testkit.defaults.showcase;
 
 import dev.blitical.aphrodite.AphroditeProvider;
+import dev.blitical.aphrodite.inventory.ClickArea;
 import dev.blitical.aphrodite.inventory.InventoryClick;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.Item;
 import dev.blitical.aphrodite.inventory.storage.InputSlot;
+import dev.blitical.aphrodite.inventory.storage.SlotRule;
 import dev.blitical.aphrodite.inventory.storage.Storage;
 import dev.blitical.aphrodite.inventory.storage.TransferRules;
 import dev.blitical.aphrodite.item.ItemBuilder;
@@ -44,11 +46,16 @@ public final class StorageScenario implements Scenario {
                 }, Position.ORIGIN, Area.of(COLUMNS, ROWS), 1);
 
                 ui.slot(39, Item.of(label()), 1);
-                ui.slot(40, InputSlot.of(fuelSlot, 0).accepts(item -> item.getType().isFuel()).limit(16), 1);
+                ui.slot(40, InputSlot.of(fuelSlot, 0), 1);
 
-                ui.on(InventoryClick.class, TransferRules.into(fuelSlot).accepts(item -> item.getType().isFuel())
-                        .limit(16));
+                ui.on(InventoryClick.class, TransferRules.into(fuelSlot));
                 ui.on(InventoryClick.class, TransferRules.into(shared));
+                // Lets players pick up and split their own stacks, so they can place them above by hand.
+                ui.onUnhandled(InventoryClick.class, click -> {
+                    if (click.area() == ClickArea.PLAYER) {
+                        click.allowVanilla();
+                    }
+                });
             });
 
     @Override
@@ -66,7 +73,9 @@ public final class StorageScenario implements Scenario {
 
     private static synchronized @NotNull Storage fuel() {
         if (fuel == null) {
-            fuel = Storage.create(AphroditeProvider.get().reactive().shared(), 1);
+            Storage created = Storage.create(AphroditeProvider.get().reactive().shared(), 1);
+            created.rule(SlotRule.ANY.accepts(item -> item.getType().isFuel()).limit(16));
+            fuel = created;
         }
         return Objects.requireNonNull(fuel);
     }

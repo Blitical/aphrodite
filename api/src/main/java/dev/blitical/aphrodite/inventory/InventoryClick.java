@@ -48,6 +48,11 @@ public interface InventoryClick extends TargetedEvent {
     /// `stateId`. Aphrodite doesn't do that yet.
     boolean stale();
 
+    /// Whether **Paper or another plugin refused this click** before Aphrodite saw it, like for a spectator or in a
+    /// protected area. Elements that move real items, like [dev.blitical.aphrodite.inventory.storage.InputSlot],
+    /// do nothing then.
+    boolean denied();
+
     /// Lets vanilla Minecraft **handle this click as usual**, so items can move in the player's own inventory.
     ///
     /// - **It only works for clicks that stay inside the player's inventory.** Clicks on the screen's slots, and

@@ -34,4 +34,8 @@ public interface InventoryDrag extends TargetedEvent {
 
     /// A copy of the item on the cursor before the drag, or `null` if none.
     @Nullable ItemStack cursor();
+
+    /// Whether **Paper or another plugin refused this drag** before Aphrodite saw it. Elements that move real items
+    /// do nothing then.
+    boolean denied();
 }

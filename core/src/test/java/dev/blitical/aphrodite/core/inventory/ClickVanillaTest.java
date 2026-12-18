@@ -92,6 +92,6 @@ final class ClickVanillaTest {
     private @NotNull Click click(@NotNull ClickArea area, @NotNull InventoryAction action) {
         int rawSlot = area == ClickArea.TOP ? 0 : 30;
         return new Click(TestCanvas.viewer(), Target.slot(rawSlot), rawSlot, area, ClickType.LEFT, action, -1, 0,
-                false);
+                false, false);
     }
 }

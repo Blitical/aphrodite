@@ -54,6 +54,6 @@ final class DebounceTest {
 
     private void click() {
         TestCanvas.deliver(session, new Click(TestCanvas.viewer(), Target.slot(0), 0, ClickArea.TOP, ClickType.LEFT,
-                InventoryAction.PICKUP_ALL, -1, 0, false), 0);
+                InventoryAction.PICKUP_ALL, -1, 0, false, false), 0);
     }
 }

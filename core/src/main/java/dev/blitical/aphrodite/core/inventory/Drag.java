@@ -20,9 +20,10 @@ final class Drag implements InventoryDrag {
     private final @NotNull DragType type;
     private final @Nullable ItemStack placed;
     private final @Nullable ItemStack cursor;
+    private final boolean denied;
 
     Drag(@NotNull Player viewer, @NotNull Target target, int rawSlot, @NotNull Set<Integer> rawSlots,
-            @NotNull DragType type, @Nullable ItemStack placed, @Nullable ItemStack cursor) {
+            @NotNull DragType type, @Nullable ItemStack placed, @Nullable ItemStack cursor, boolean denied) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
         this.target = Objects.requireNonNull(target, "target");
         this.rawSlot = rawSlot;
@@ -30,6 +31,7 @@ final class Drag implements InventoryDrag {
         this.type = Objects.requireNonNull(type, "type");
         this.placed = copyOf(placed);
         this.cursor = copyOf(cursor);
+        this.denied = denied;
     }
 
     @Override
@@ -65,6 +67,11 @@ final class Drag implements InventoryDrag {
     @Override
     public @Nullable ItemStack cursor() {
         return copyOf(cursor);
+    }
+
+    @Override
+    public boolean denied() {
+        return denied;
     }
 
     private static @Nullable ItemStack copyOf(@Nullable ItemStack item) {

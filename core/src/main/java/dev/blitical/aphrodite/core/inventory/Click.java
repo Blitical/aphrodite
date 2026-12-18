@@ -23,11 +23,12 @@ final class Click implements InventoryClick {
     private final int hotbarButton;
     private final long cursorItemId;
     private final boolean stale;
+    private final boolean denied;
     private boolean vanillaAllowed;
 
     Click(@NotNull Player viewer, @NotNull Target target, int rawSlot, @NotNull ClickArea area,
             @NotNull ClickType type, @NotNull InventoryAction action, int hotbarButton, long cursorItemId,
-            boolean stale) {
+            boolean stale, boolean denied) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
         this.target = Objects.requireNonNull(target, "target");
         this.area = Objects.requireNonNull(area, "area");
@@ -37,6 +38,7 @@ final class Click implements InventoryClick {
         this.hotbarButton = hotbarButton;
         this.cursorItemId = cursorItemId;
         this.stale = stale;
+        this.denied = denied;
     }
 
     @Override
@@ -82,6 +84,11 @@ final class Click implements InventoryClick {
     @Override
     public boolean stale() {
         return stale;
+    }
+
+    @Override
+    public boolean denied() {
+        return denied;
     }
 
     @Override

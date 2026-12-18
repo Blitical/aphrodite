@@ -6,11 +6,14 @@ import dev.blitical.aphrodite.event.Propagation;
 import dev.blitical.aphrodite.inventory.InventoryClick;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.click.InventoryDrag;
+import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
+import java.util.Iterator;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Predicate;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.jetbrains.annotations.NotNull;
@@ -23,62 +26,47 @@ import org.jetbrains.annotations.Nullable;
 /// - It handles picking up, placing, splitting with right click, swapping, shift-clicking into the player's
 ///   inventory, number keys, the offhand key, dropping, and drags across it.
 /// - Double-click collecting is ignored.
-/// - [#accepts(Predicate)] and [#limit(int)] decide what may go in.
+/// - The slot's [SlotRule] decides what may go in.
+/// - **Clicks Paper or another plugin already refused move nothing**, like those of a protected area.
 ///
 /// ```java
-/// ui.slot(13, InputSlot.of(furnaceFuel, 0).accepts(item -> item.getType().isFuel()), 1);
+/// furnaceFuel.rule(0, SlotRule.ANY.accepts(item -> item.getType().isFuel()));
+/// ui.slot(13, InputSlot.of(furnaceFuel, 0), 1);
 /// ```
 ///
 /// @param storage what holds the item
 /// @param index   which slot of `storage` this is
-/// @param filter  which items may be put in
-/// @param limit   how many items the slot holds at most, below their own stack size
-public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<? super ItemStack> filter, int limit)
-        implements Element<ItemCell> {
+public record InputSlot(@NotNull Storage storage, int index) implements Element<ItemCell> {
 
-    private static final int NO_LIMIT = Integer.MAX_VALUE;
     /// Told apart by identity: returned when a swap didn't happen, since null means "the slot was empty".
     private static final @NotNull ItemStack MISMATCH = ItemStack.empty();
 
     /// @throws IndexOutOfBoundsException if `index` is outside `storage`
-    /// @throws IllegalArgumentException if `limit` is less than 1
     public InputSlot {
         Objects.requireNonNull(storage, "storage");
-        Objects.requireNonNull(filter, "filter");
         Objects.checkIndex(index, storage.size());
-        if (limit < 1) {
-            throw new IllegalArgumentException("limit must be at least 1, got " + limit);
-        }
     }
 
-    /// Slot `index` of `storage`, taking any item.
+    /// Slot `index` of `storage`.
     ///
     /// @throws IndexOutOfBoundsException if `index` is outside `storage`
     public static @NotNull InputSlot of(@NotNull Storage storage, int index) {
-        return new InputSlot(storage, index, item -> true, NO_LIMIT);
-    }
-
-    /// This slot, only taking items `accepted` allows. Items already in it can still be taken out.
-    public @NotNull InputSlot accepts(@NotNull Predicate<? super ItemStack> accepted) {
-        return new InputSlot(storage, index, accepted, limit);
-    }
-
-    /// This slot, holding at most `items` items.
-    ///
-    /// @throws IllegalArgumentException if `items` is less than 1
-    public @NotNull InputSlot limit(int items) {
-        return new InputSlot(storage, index, filter, items);
+        return new InputSlot(storage, index);
     }
 
     @Override
     public @NotNull Signal<ItemCell> render(@NotNull RenderContext context) {
         Signal<Optional<ItemStack>> held = storage.slot(index);
         context.on(InventoryClick.class, click -> {
-            click(click);
+            if (!click.denied()) {
+                click(click);
+            }
             return Propagation.CONSUME;
         });
         context.on(InventoryDrag.class, drag -> {
-            drag(drag);
+            if (!drag.denied()) {
+                drag(drag, context);
+            }
             return Propagation.CONSUME;
         });
         return context.computed(() -> held.get().map(ItemCell::item).orElse(ItemCell.empty()));
@@ -102,6 +90,9 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
     /// A plain click: picks up, places, tops up or swaps, like a chest slot. `single` moves half or one.
     private void exchange(@NotNull Player viewer, boolean single) {
         ItemStack cursor = copyOf(viewer.getItemOnCursor());
+        SlotRule rule = storage.rule(index);
+        boolean accepted = cursor != null && rule.allows(cursor);
+        int capacity = cursor == null ? 0 : rule.capacity(cursor);
         ItemStack[] nextCursor = {cursor};
         storage.update(index, held -> {
             if (cursor == null) {
@@ -112,10 +103,9 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
                 nextCursor[0] = held.asQuantity(taken);
                 return taken == held.getAmount() ? null : held.asQuantity(held.getAmount() - taken);
             }
-            if (!filter.test(cursor)) {
+            if (!accepted) {
                 return held;
             }
-            int capacity = capacity(cursor);
             if (held == null || held.isSimilar(cursor)) {
                 int existing = held == null ? 0 : held.getAmount();
                 int moved = Math.min(single ? 1 : cursor.getAmount(), capacity - existing);
@@ -134,20 +124,16 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
         viewer.setItemOnCursor(nextCursor[0]);
     }
 
-    /// Moves the whole stack into the player's inventory. What doesn't fit stays, or goes elsewhere in the storage.
+    /// Moves the stack into the player's inventory. **What doesn't fit stays in the slot.**
     private void moveToInventory(@NotNull Player viewer) {
-        ItemStack[] moving = {null};
+        PlayerInventory inventory = viewer.getInventory();
         storage.update(index, held -> {
-            moving[0] = held;
-            return null;
+            if (held == null) {
+                return null;
+            }
+            Iterator<ItemStack> left = inventory.addItem(held).values().iterator();
+            return left.hasNext() ? left.next() : null;
         });
-        ItemStack taken = moving[0];
-        if (taken == null) {
-            return;
-        }
-        for (ItemStack left : viewer.getInventory().addItem(taken).values()) {
-            putBack(viewer, left);
-        }
     }
 
     private void swapWithHotbar(@NotNull Player viewer, int button) {
@@ -173,7 +159,8 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
     ///
     /// @return the slot's old item for the player, or [#MISMATCH] if nothing was swapped
     private @Nullable ItemStack swapWith(@Nullable ItemStack incoming) {
-        if (incoming != null && (!filter.test(incoming) || incoming.getAmount() > capacity(incoming))) {
+        SlotRule rule = storage.rule(index);
+        if (incoming != null && (!rule.allows(incoming) || incoming.getAmount() > rule.capacity(incoming))) {
             return MISMATCH;
         }
         ItemStack[] out = {null};
@@ -184,6 +171,7 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
         return out[0];
     }
 
+    /// Throws items out of the slot. If the world refuses the item, like through another plugin, **it goes back**.
     private void drop(@NotNull Player viewer, boolean wholeStack) {
         ItemStack[] dropped = {null};
         storage.update(index, held -> {
@@ -194,28 +182,55 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
             dropped[0] = held.asQuantity(amount);
             return amount == held.getAmount() ? null : held.asQuantity(held.getAmount() - amount);
         });
-        if (dropped[0] != null) {
-            viewer.getWorld().dropItem(viewer.getEyeLocation(), dropped[0],
-                    item -> item.setVelocity(viewer.getLocation().getDirection().multiply(0.3)));
+        ItemStack thrown = dropped[0];
+        if (thrown == null) {
+            return;
+        }
+        Item spawned = viewer.getWorld().dropItem(viewer.getEyeLocation(), thrown,
+                item -> item.setVelocity(viewer.getLocation().getDirection().multiply(0.3)));
+        if (!spawned.isValid()) {
+            giveBack(viewer, thrown);
         }
     }
 
-    /// A drag across this slot places what the drag would have put here, and takes it off the cursor.
-    private void drag(@NotNull InventoryDrag drag) {
-        Player viewer = drag.viewer();
+    /// A drag across this slot moves what the drag would have added here **once the drag is over**: Paper puts the
+    /// cursor back after a cancelled drag, so taking items off it now would be undone.
+    ///
+    /// - The client only drags onto empty slots here, since shown items carry an id the cursor item lacks.
+    /// - Nothing moves if the viewer left the window or no longer holds the item by then.
+    private void drag(@NotNull InventoryDrag drag, @NotNull Scope scope) {
         ItemStack placed = drag.placed();
-        ItemStack cursor = copyOf(viewer.getItemOnCursor());
-        if (placed == null || cursor == null || !cursor.isSimilar(placed) || !filter.test(placed)) {
+        ItemStack before = drag.cursor();
+        if (placed == null || before == null || !before.isSimilar(placed) || !storage.rule(index).allows(placed)) {
             return;
         }
+        ItemStack shown = storage.get(index);
+        if (shown != null && !shown.isSimilar(placed)) {
+            return;
+        }
+        int requested = placed.getAmount() - (shown == null ? 0 : shown.getAmount());
+        if (requested <= 0) {
+            return;
+        }
+        Player viewer = drag.viewer();
+        InventoryView view = viewer.getOpenInventory();
+        scope.timeout(1, () -> depositDragged(viewer, view, placed, requested));
+    }
+
+    private void depositDragged(@NotNull Player viewer, @NotNull InventoryView view, @NotNull ItemStack placed,
+            int requested) {
+        ItemStack cursor = copyOf(viewer.getItemOnCursor());
+        if (!viewer.isOnline() || viewer.getOpenInventory() != view || cursor == null || !cursor.isSimilar(placed)) {
+            return;
+        }
+        int capacity = storage.rule(index).capacity(placed);
         int[] added = {0};
         storage.update(index, held -> {
             if (held != null && !held.isSimilar(placed)) {
                 return held;
             }
             int existing = held == null ? 0 : held.getAmount();
-            int wanted = Math.min(placed.getAmount(), capacity(placed)) - existing;
-            added[0] = Math.clamp(wanted, 0, cursor.getAmount());
+            added[0] = Math.clamp(Math.min(requested, capacity - existing), 0, cursor.getAmount());
             return added[0] == 0 ? held : placed.asQuantity(existing + added[0]);
         });
         if (added[0] > 0) {
@@ -224,24 +239,25 @@ public record InputSlot(@NotNull Storage storage, int index, @NotNull Predicate<
         }
     }
 
-    /// Puts `left` back in this slot, else anywhere in the storage, else drops it at the player's feet.
-    private void putBack(@NotNull Player viewer, @NotNull ItemStack left) {
-        ItemStack[] rest = {left};
+    /// Puts `item` back in this slot, else anywhere in the storage, else in the player's inventory, and only drops
+    /// what is still left.
+    private void giveBack(@NotNull Player viewer, @NotNull ItemStack item) {
+        boolean[] restored = {false};
         storage.update(index, held -> {
             if (held == null) {
-                rest[0] = null;
-                return left;
+                restored[0] = true;
+                return item;
             }
             return held;
         });
-        ItemStack remaining = rest[0] == null ? null : storage.add(rest[0]);
-        if (remaining != null) {
-            viewer.getWorld().dropItem(viewer.getLocation(), remaining);
+        if (restored[0]) {
+            return;
         }
-    }
-
-    private int capacity(@NotNull ItemStack item) {
-        return Math.min(limit, item.getMaxStackSize());
+        ItemStack left = storage.add(item);
+        if (left != null) {
+            viewer.getInventory().addItem(left).values()
+                    .forEach(rest -> viewer.getWorld().dropItem(viewer.getLocation(), rest));
+        }
     }
 
     private static @Nullable ItemStack copyOf(@Nullable ItemStack item) {
