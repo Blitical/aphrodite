@@ -42,6 +42,8 @@ public interface InventoryCanvas extends Canvas<ItemCell> {
     ///
     /// - It is the last stop, so it returns nothing.
     /// - Setting one again for the same `type` replaces it.
+    /// - Bridged events, like Bukkit's, reach the fallback even when no handler listens. It runs at most once per
+    ///   event, after the handlers at the default priority passed.
     /// - Without a fallback, clicks are simply cancelled and other events are dropped.
     ///
     /// ```java

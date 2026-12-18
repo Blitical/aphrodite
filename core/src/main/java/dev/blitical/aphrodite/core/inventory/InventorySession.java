@@ -115,8 +115,7 @@ final class InventorySession implements MenuContext {
                 }
             });
 
-            SessionCanvas setupCanvas = new SessionCanvas(session, session.canvas.canvas(),
-                    session.canvas.fallbacks());
+            SessionCanvas setupCanvas = new SessionCanvas(session, session.canvas);
             Tracker.runUntracked(() -> screen.setup().accept(setupCanvas));
 
             // A live title still waiting for a value from another domain opens with the fixed title, then follows.

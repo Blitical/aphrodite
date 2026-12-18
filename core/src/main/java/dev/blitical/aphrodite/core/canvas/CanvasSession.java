@@ -8,12 +8,14 @@ import dev.blitical.aphrodite.core.layout.GroupLayer;
 import dev.blitical.aphrodite.core.layout.Transparency;
 import dev.blitical.aphrodite.core.reactive.graph.ReactiveDomain;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
+import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.event.Propagation;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -38,6 +40,7 @@ public final class CanvasSession<C> {
         this.domain = ReactiveDomain.of(scope.domain());
         this.environment = new MountEnvironment<>(viewer, transparency, new HandlerChain(), interest);
         this.canvas = CanvasContext.create(scope, environment, width, height);
+        scope.onCleanup(fallbacks::releaseAll);
         this.cells = new ArrayList<>(width * height);
 
         GroupLayer<C> root = canvas.group();
@@ -56,6 +59,14 @@ public final class CanvasSession<C> {
 
     public @NotNull Fallbacks fallbacks() {
         return fallbacks;
+    }
+
+    /// Sets the fallback of `type`, listening through its bridge like a handler would. Owning thread only.
+    public <E> void fallback(@NotNull Class<E> type, @NotNull Consumer<? super E> fallback) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(fallback, "fallback");
+        EventInterest.Lease lease = environment.interest().listen(type, ListenOptions.DEFAULT);
+        fallbacks.set(type, lease, fallback);
     }
 
     public int size() {
@@ -105,7 +116,7 @@ public final class CanvasSession<C> {
         Propagation result = Tracker.untracked(() -> {
             Propagation routed = route.get();
             if (routed == Propagation.PASS) {
-                fallbacks.handle(dispatch.event());
+                fallbacks.handle(dispatch);
             }
             return routed;
         });

@@ -1,7 +1,7 @@
 package dev.blitical.aphrodite.core.inventory;
 
 import dev.blitical.aphrodite.core.canvas.CanvasContext;
-import dev.blitical.aphrodite.core.event.Fallbacks;
+import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.reactive.ForwardingScope;
 import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.event.DeliveryHandler;
@@ -26,14 +26,13 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
 
     private final @NotNull InventorySession session;
     private final @NotNull CanvasContext<ItemCell> canvas;
-    private final @NotNull Fallbacks fallbacks;
+    private final @NotNull CanvasSession<ItemCell> screen;
 
-    SessionCanvas(@NotNull InventorySession session, @NotNull CanvasContext<ItemCell> canvas,
-            @NotNull Fallbacks fallbacks) {
-        super(canvas);
+    SessionCanvas(@NotNull InventorySession session, @NotNull CanvasSession<ItemCell> screen) {
+        super(screen.canvas());
         this.session = Objects.requireNonNull(session, "session");
-        this.canvas = canvas;
-        this.fallbacks = Objects.requireNonNull(fallbacks, "fallbacks");
+        this.screen = Objects.requireNonNull(screen, "screen");
+        this.canvas = screen.canvas();
     }
 
     @Override
@@ -75,7 +74,7 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
         if (!domain().isOwnerThread()) {
             throw new IllegalStateException("Fallbacks can only be set on the viewer's own thread");
         }
-        fallbacks.set(type, fallback);
+        screen.fallback(type, fallback);
     }
 
     @Override
