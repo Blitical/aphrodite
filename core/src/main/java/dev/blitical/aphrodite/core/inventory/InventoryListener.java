@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.inventory;
 
 import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
+import dev.blitical.aphrodite.event.lifecycle.CloseReason;
 import io.papermc.paper.event.player.PlayerChangeBeaconEffectEvent;
 import io.papermc.paper.event.player.PlayerLecternPageChangeEvent;
 import io.papermc.paper.event.player.PlayerLoomPatternSelectEvent;
@@ -22,6 +23,7 @@ import org.bukkit.event.inventory.PrepareGrindstoneEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.inventory.PrepareSmithingEvent;
 import org.bukkit.event.inventory.TradeSelectEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTakeLecternBookEvent;
 import org.bukkit.inventory.InventoryView;
 import org.jetbrains.annotations.NotNull;
@@ -101,15 +103,25 @@ final class InventoryListener implements Listener {
     public void onClose(@NotNull InventoryCloseEvent event) {
         if (index.find(event.getPlayer(), event.getView()) instanceof InventorySession session
                 && !session.isReopening()) {
-            boolean ended = true;
+            boolean ended = false;
             try {
                 ended = session.handleClose(CloseReasons.of(event.getReason()));
             } finally {
-                if (ended) {
+                if (ended || session.isClosed()) {
                     index.remove(session);
                     guard.release(session);
                 }
             }
+        }
+    }
+
+    /// A locked screen waiting a tick to open again has no window the game could close, so it ends here.
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onQuit(@NotNull PlayerQuitEvent event) {
+        if (index.latest(event.getPlayer()) instanceof InventorySession session
+                && session.endWaiting(CloseReason.DISCONNECT)) {
+            index.remove(session);
+            guard.release(session);
         }
     }
 

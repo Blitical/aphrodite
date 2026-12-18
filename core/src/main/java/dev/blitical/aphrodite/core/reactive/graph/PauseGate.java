@@ -1,8 +1,8 @@
 package dev.blitical.aphrodite.core.reactive.graph;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -10,12 +10,13 @@ import org.jetbrains.annotations.Nullable;
 ///
 /// - Signals and computeds keep working: only effects wait, so nothing is pushed out while paused.
 /// - An effect that went stale several times while paused still runs only once.
+/// - Effects already queued, or created while paused, wait too.
 /// - Owning thread only.
 public final class PauseGate {
 
     private final @NotNull ReactiveDomain domain;
     private boolean paused;
-    private @Nullable List<EffectNode> held;
+    private @Nullable Set<EffectNode> held;
 
     public PauseGate(@NotNull ReactiveDomain domain) {
         this.domain = Objects.requireNonNull(domain, "domain");
@@ -35,7 +36,7 @@ public final class PauseGate {
             return;
         }
         paused = false;
-        List<EffectNode> waiting = held;
+        Set<EffectNode> waiting = held;
         held = null;
         if (waiting != null) {
             for (EffectNode effect : waiting) {
@@ -51,12 +52,20 @@ public final class PauseGate {
         if (!paused) {
             return false;
         }
-        List<EffectNode> waiting = held;
+        Set<EffectNode> waiting = held;
         if (waiting == null) {
-            waiting = new ArrayList<>();
+            waiting = new LinkedHashSet<>();
             held = waiting;
         }
         waiting.add(effect);
         return true;
+    }
+
+    /// Stops holding `effect`, because it was disposed.
+    void forget(@NotNull EffectNode effect) {
+        Set<EffectNode> waiting = held;
+        if (waiting != null) {
+            waiting.remove(effect);
+        }
     }
 }

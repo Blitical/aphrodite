@@ -60,6 +60,24 @@ final class ScopeLifecycleTest {
     }
 
     @Test
+    void pausedTreeHoldsQueuedAndNewEffectsBack() {
+        ReactiveScope paused = ReactiveScope.root(domain);
+        MutableSignal<Integer> counter = paused.signal(0);
+        List<String> seen = new ArrayList<>();
+        paused.effect(() -> seen.add("queued " + counter.get()));
+        counter.set(1);
+
+        paused.gate().pause();
+        paused.effect(() -> seen.add("created"));
+        domain.drain();
+        assertEquals(List.of("queued 0"), seen);
+
+        paused.gate().resume();
+        domain.drain();
+        assertEquals(List.of("created", "queued 0", "queued 1"), seen.stream().sorted().toList());
+    }
+
+    @Test
     void closingScopeUnsubscribesFromLongLivedSignal() {
         MutableSignal<Integer> global = root.signal(0);
         Scope screen = root.child();

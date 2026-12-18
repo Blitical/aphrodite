@@ -6,34 +6,33 @@ import dev.blitical.aphrodite.reactive.MutableSignal;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
-import java.util.function.LongSupplier;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
 /// Decides whether a screen **must open again** instead of closing. Viewer's thread only.
 ///
 /// - Only closes the player makes are held back, plus closes by other plugins under a strict lock.
-/// - A screen that keeps getting closed, like by a plugin closing every window, **gives up** after a few quick
-///   reopens, so the two never fight forever.
+/// - A screen that keeps getting closed, like by a plugin closing every window, **gives up** after a few reopens in a
+///   row, so the two never fight forever. Staying open for a while starts the count over.
 public final class CloseLock {
 
     /// Players with it can always close a screen.
     public static final @NotNull String BYPASS_PERMISSION = "aphrodite.bypass.lock";
 
-    private static final int MAX_QUICK_REOPENS = 5;
-    private static final long QUICK_TICKS = 40;
+    private static final int MAX_REOPENS_IN_A_ROW = 5;
+    private static final long STABLE_TICKS = 100;
 
+    private final @NotNull Scope scope;
     private final @NotNull MutableSignal<Signal<Boolean>> closable;
     private final boolean strict;
-    private final @NotNull LongSupplier clock;
-    private final long @NotNull [] reopenedAt = new long[MAX_QUICK_REOPENS];
     private int reopens;
+    private int generation;
 
-    public CloseLock(@NotNull Scope scope, @NotNull ScreenOptions options, @NotNull LongSupplier clock) {
+    public CloseLock(@NotNull Scope scope, @NotNull ScreenOptions options) {
+        this.scope = Objects.requireNonNull(scope, "scope");
         Objects.requireNonNull(options, "options");
         this.closable = scope.signal(Signal.constant(options.closable()));
         this.strict = options.strictLock();
-        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public void closable(@NotNull Signal<Boolean> source) {
@@ -50,15 +49,24 @@ public final class CloseLock {
         return lockable && !closable.peek().peek() && !viewer.hasPermission(BYPASS_PERMISSION);
     }
 
-    /// Counts one reopen. **False once the screen was reopened too often too quickly**, so it should close instead.
+    /// Counts one reopen. **False once the screen was reopened too often in a row**, so it should close instead.
     public boolean tryReopen() {
-        long now = clock.getAsLong();
-        int slot = reopens % MAX_QUICK_REOPENS;
-        if (reopens >= MAX_QUICK_REOPENS && now - reopenedAt[slot] < QUICK_TICKS) {
+        if (reopens >= MAX_REOPENS_IN_A_ROW) {
             return false;
         }
-        reopenedAt[slot] = now;
         reopens++;
+        generation++;
         return true;
+    }
+
+    /// Marks the screen as showing again. If it then stays open for a few seconds of game ticks, the count starts
+    /// over.
+    public void reopened() {
+        int expected = generation;
+        scope.timeout(STABLE_TICKS, () -> {
+            if (generation == expected) {
+                reopens = 0;
+            }
+        });
     }
 }

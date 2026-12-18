@@ -26,10 +26,12 @@ public final class EffectNode extends ObserverNode implements Effect {
         this.gate = gate;
     }
 
-    /// Runs for the first time: **right away** on the owning thread, queued otherwise.
+    /// Runs for the first time: **right away** on the owning thread, queued otherwise. A paused scope holds it back.
     public void start() {
         if (domain.isOwnerThread()) {
-            run();
+            if (!isHeld()) {
+                run();
+            }
         } else {
             domain.execute(this::startQueued);
         }
@@ -76,7 +78,7 @@ public final class EffectNode extends ObserverNode implements Effect {
     }
 
     void runScheduled() {
-        if (!disposed) {
+        if (!disposed && !isHeld()) {
             updateIfNecessary();
         }
     }
@@ -112,14 +114,23 @@ public final class EffectNode extends ObserverNode implements Effect {
         }
         disposed = true;
         state = CLEAN;
+        PauseGate held = gate;
+        if (held != null) {
+            held.forget(this);
+        }
         unlinkSources();
         disposeRunOwned();
     }
 
     private void startQueued() {
-        if (!disposed) {
+        if (!disposed && !isHeld()) {
             run();
         }
+    }
+
+    private boolean isHeld() {
+        PauseGate held = gate;
+        return held != null && held.hold(this);
     }
 
     private void disposeRunOwned() {

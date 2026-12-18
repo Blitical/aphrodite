@@ -61,14 +61,14 @@ public final class PaperScreens implements Screens, ScreenRouter {
 
         Domain domain = reactive.domain(viewer);
         if (domain.isOwnerThread() && !isHandlingEvent(viewer)) {
-            InventorySession.open(environment, screen, viewer, null, null);
+            InventorySession.open(environment, screen, viewer);
             return;
         }
 
         // Opening a window while the game handles an event of the current one is unsafe, so that waits a tick.
         Runnable opening = () -> {
             try {
-                InventorySession.open(environment, screen, viewer, null, null);
+                InventorySession.open(environment, screen, viewer);
             } catch (RuntimeException exception) {
                 host.getLogger().log(Level.SEVERE, "Could not open a screen for " + viewer.getName(), exception);
             }

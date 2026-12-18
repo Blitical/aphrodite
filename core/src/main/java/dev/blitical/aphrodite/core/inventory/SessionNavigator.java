@@ -10,9 +10,10 @@ import org.jetbrains.annotations.Nullable;
 /// The [ScreenNavigator] of one session: **a stack of sessions**, each pointing at the one below.
 ///
 /// - Pushing opens a child session; the window change pauses this one, see [InventorySession#open].
-/// - Going back resumes a session below over this one, while this one's window closing is a hand-off, so it doesn't
-///   end the stack.
+/// - Going back resumes a session below over this one. This one **steps aside quietly** while that happens, and only
+///   ends once the other window really opened. If it didn't, this one shows again.
 /// - Everything waits for the next tick inside an event of the window, like closing.
+/// - **Only the screen on top navigates**, see [InventorySession#navigate(Runnable)].
 final class SessionNavigator implements ScreenNavigator {
 
     private final @NotNull InventorySession session;
@@ -51,24 +52,29 @@ final class SessionNavigator implements ScreenNavigator {
     @Override
     public void back() {
         ensureOwnerThread();
-        session.whenSafe(this::backNow);
+        session.navigate(this::backNow);
     }
 
     @Override
     public void replace(@NotNull InventoryScreen screen) {
         Objects.requireNonNull(screen, "screen");
         ensureOwnerThread();
-        session.whenSafe(() -> session.handOff(() -> InventorySession.open(session.environment(), screen,
-                session.viewer(), session.parent(), session.resultSink())));
+        session.navigate(() -> {
+            boolean replaced = InventorySession.open(session.environment(), screen, session.viewer(),
+                    session.openBelow(), session.resultSink(), session, false);
+            if (replaced) {
+                session.endPaused();
+            }
+        });
     }
 
     @Override
     public void home() {
         ensureOwnerThread();
-        session.whenSafe(() -> {
+        session.navigate(() -> {
             InventorySession root = session;
-            while (root.parent() != null) {
-                root = Objects.requireNonNull(root.parent());
+            for (InventorySession below = session.openBelow(); below != null; below = below.openBelow()) {
+                root = below;
             }
             if (root != session) {
                 returnTo(root);
@@ -76,15 +82,21 @@ final class SessionNavigator implements ScreenNavigator {
         });
     }
 
+    /// Hands `result` to the screen below, then goes back to it. **Only the first call counts**, because the screen
+    /// is navigating from then on.
     @Override
     public void finish(@NotNull Object result) {
         Objects.requireNonNull(result, "result");
         ensureOwnerThread();
-        session.whenSafe(() -> {
+        session.navigate(() -> {
             Consumer<Object> sink = session.resultSink();
-            InventorySession below = session.parent();
-            if (sink != null && below != null && !below.isClosed()) {
-                sink.accept(result);
+            InventorySession owner = session.parent();
+            if (sink != null && owner != null && !owner.isClosed()) {
+                try {
+                    sink.accept(result);
+                } catch (RuntimeException exception) {
+                    session.scope().domain().report(exception);
+                }
             }
             backNow();
         });
@@ -95,28 +107,33 @@ final class SessionNavigator implements ScreenNavigator {
         if (session.depth() + 1 >= MAX_DEPTH) {
             throw new IllegalStateException("At most " + MAX_DEPTH + " screens can be stacked");
         }
-        session.whenSafe(() -> InventorySession.open(session.environment(), screen, session.viewer(), session,
-                resultSink));
+        session.navigate(() -> InventorySession.open(session.environment(), screen, session.viewer(), session,
+                resultSink, session, true));
     }
 
     private void backNow() {
-        InventorySession below = session.parent();
-        if (below == null || below.isClosed()) {
+        InventorySession below = session.openBelow();
+        if (below == null) {
             session.close();
         } else {
             returnTo(below);
         }
     }
 
-    /// Ends every paused screen between this one and `target`, then brings `target` back over this one.
+    /// Brings `target` back over this screen, then ends every screen from this one down to `target`.
     ///
-    /// If another plugin refuses `target`'s window, `target` ends and this screen stays open.
+    /// If another plugin refuses `target`'s window, `target` ends with the screens below it, and this screen shows
+    /// again.
     private void returnTo(@NotNull InventorySession target) {
+        if (!session.stepAside(target::resume)) {
+            session.restore();
+            return;
+        }
         for (InventorySession skipped = session.parent(); skipped != null && skipped != target;
                 skipped = skipped.parent()) {
             skipped.endPaused();
         }
-        session.handOff(target::resume);
+        session.endPaused();
     }
 
     private void ensureOwnerThread() {

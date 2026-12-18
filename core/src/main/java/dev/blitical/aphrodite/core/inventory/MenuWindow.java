@@ -42,6 +42,7 @@ final class MenuWindow {
     private final @Nullable ItemStack @NotNull [] rendered;
     private @Nullable Merchant merchant;
     private @Nullable InventoryView replacement;
+    private boolean detached;
 
     MenuWindow(@NotNull Player viewer, @NotNull Scope scope, @NotNull MenuKind<?> kind,
             @NotNull MenuSupport support) {
@@ -91,10 +92,23 @@ final class MenuWindow {
         return owns(viewer.getOpenInventory());
     }
 
+    /// Stops writing into the window until [#reopen(Component)] shows a new one. **For a window that is closing**,
+    /// whose items the game may still hand to the player.
+    void detach() {
+        detached = true;
+    }
+
     /// Shows `item` in `slot`, then puts the rendered result back in case the window just computed its own.
+    ///
+    /// - While the window is being replaced, the new one gets it.
+    /// - While detached, it is only remembered, for the next window.
     void write(int slot, @Nullable ItemStack item) {
         rendered[slot] = item;
-        Inventory top = current().getTopInventory();
+        InventoryView next = replacement;
+        if (next == null && detached) {
+            return;
+        }
+        Inventory top = (next != null ? next : current()).getTopInventory();
         top.setItem(slot, item);
         int result = support.resultSlot();
         if (result != MenuSupport.NO_RESULT && slot != result) {
@@ -113,7 +127,7 @@ final class MenuWindow {
     /// client changed about it.
     void refresh(int slot) {
         InventoryView shown = view.peek().orElse(null);
-        if (shown == null) {
+        if (shown == null || detached) {
             return;
         }
         shown.getTopInventory().setItem(slot, rendered[slot]);
@@ -127,7 +141,7 @@ final class MenuWindow {
     void restoreResult() {
         int result = support.resultSlot();
         InventoryView shown = view.peek().orElse(null);
-        if (result == MenuSupport.NO_RESULT || shown == null) {
+        if (result == MenuSupport.NO_RESULT || shown == null || detached) {
             return;
         }
         Inventory top = shown.getTopInventory();
@@ -161,13 +175,15 @@ final class MenuWindow {
         }
 
         clear();
+        detached = true;
         replacement = next;
         try {
             viewer.openInventory(next);
         } finally {
             replacement = null;
+            view.set(Optional.of(next));
+            detached = false;
         }
-        view.set(Optional.of(next));
         return isShowing();
     }
 

@@ -23,7 +23,8 @@ import org.jetbrains.annotations.NotNull;
 
 /// The screens of the stack demo.
 ///
-/// - The hub's clock **keeps running while a screen is pushed over it**; the frozen screen's clock waits.
+/// - The hub's clock **keeps updating while a screen is pushed over it**. The frozen screen's clock item stops
+///   updating, then catches up on the time its timer kept counting once the screen shows again.
 /// - The confirm screen hands a result back to the hub.
 /// - The rules screen can't be closed for five seconds.
 final class StackScreens {

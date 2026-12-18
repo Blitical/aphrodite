@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
@@ -99,9 +100,12 @@ final class InventorySession implements MenuContext {
     private boolean reopenWanted;
     private boolean reopenScheduled;
     private boolean pausing;
+    private boolean pausingSilently;
     private boolean paused;
+    private boolean pauseAnnounced;
     private boolean relocking;
     private boolean handingOff;
+    private boolean navigating;
 
     private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull SessionEnvironment environment,
             @NotNull InventoryScreen screen, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
@@ -114,7 +118,7 @@ final class InventorySession implements MenuContext {
         this.resultSink = resultSink;
         this.depth = parent == null ? 0 : parent.depth + 1;
         this.options = screen.options();
-        this.lock = new CloseLock(scope, options, environment.clock());
+        this.lock = new CloseLock(scope, options);
         this.navigator = new SessionNavigator(this);
         this.kind = screen.kind();
         this.size = kind.size();
@@ -132,15 +136,28 @@ final class InventorySession implements MenuContext {
         scope.provide(ScreenNavigator.KEY, navigator);
     }
 
+    /// Builds the session, runs the setup and opens the window, with nothing below it. **Viewer's thread only.**
+    ///
+    /// @return whether the window opened
+    static boolean open(@NotNull SessionEnvironment environment, @NotNull InventoryScreen screen,
+            @NotNull Player viewer) {
+        return open(environment, screen, viewer, null, null, null, false);
+    }
+
     /// Builds the session, runs the setup and opens the window. **Viewer's thread only.**
     ///
     /// - If the setup throws, or another plugin cancels the opening, the session's scope is closed.
-    /// - With a `parent`, the parent's window closing for this one **pauses** the parent instead of closing it.
+    /// - The `displaced` screen's window closing for this one **pauses** it instead of ending it. If the opening
+    ///   fails after that, it shows again.
     ///
+    /// @param parent     the screen below this one, or null
     /// @param resultSink takes what this screen [finishes](SessionNavigator#finish(Object)) with, or null
+    /// @param displaced  the screen whose window this one replaces, or null
+    /// @param announce   whether `displaced` hears that it paused, and freezes if it asked to
     /// @return whether the window opened
     static boolean open(@NotNull SessionEnvironment environment, @NotNull InventoryScreen screen,
-            @NotNull Player viewer, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
+            @NotNull Player viewer, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink,
+            @Nullable InventorySession displaced, boolean announce) {
         Reactive reactive = environment.reactive();
         ScreenGuard<InventorySession> guard = environment.guard();
         SessionIndex index = environment.index();
@@ -168,20 +185,25 @@ final class InventorySession implements MenuContext {
             }
 
             index.opening(session);
-            if (parent != null) {
-                parent.pausing = true;
+            if (displaced != null) {
+                displaced.pausing = true;
+                displaced.pausingSilently = !announce;
             }
             try {
                 viewer.openInventory(session.window.current());
             } finally {
-                if (parent != null) {
-                    parent.pausing = false;
+                if (displaced != null) {
+                    displaced.pausing = false;
+                    displaced.pausingSilently = false;
                 }
             }
             if (!session.window.isShowing()) {
                 index.remove(session);
                 session.window.clear();
                 scope.close();
+                if (displaced != null) {
+                    displaced.restore();
+                }
                 return false;
             }
             session.opened = true;
@@ -192,6 +214,9 @@ final class InventorySession implements MenuContext {
             return true;
         } catch (RuntimeException exception) {
             scope.close();
+            if (displaced != null) {
+                displaced.restore();
+            }
             throw exception;
         }
     }
@@ -266,6 +291,16 @@ final class InventorySession implements MenuContext {
         return parent;
     }
 
+    /// The nearest screen below this one that hasn't ended, or null. A paused screen can end on its own, like
+    /// through [#closeWhen(Signal)], so the stack skips it.
+    @Nullable InventorySession openBelow() {
+        InventorySession below = parent;
+        while (below != null && below.isClosed()) {
+            below = below.parent;
+        }
+        return below;
+    }
+
     @Nullable Consumer<Object> resultSink() {
         return resultSink;
     }
@@ -291,40 +326,50 @@ final class InventorySession implements MenuContext {
         });
     }
 
-    /// Runs `action` now, or on the next tick inside an event of this window, where changing windows is unsafe.
-    void whenSafe(@NotNull Runnable action) {
+    /// Runs a navigation `action` now, or on the next tick inside an event of this window, where changing windows is
+    /// unsafe.
+    ///
+    /// **Only the screen on top navigates**, one step at a time: a screen that paused, ended or is navigating already
+    /// drops the action, so two pushes from one click open one screen.
+    void navigate(@NotNull Runnable action) {
         if (dispatching > 0 || !opened) {
-            scope.domain().executeLater(1, () -> {
-                if (!isClosed()) {
-                    action.run();
-                }
-            });
+            scope.domain().executeLater(1, () -> navigateNow(action));
         } else {
-            action.run();
+            navigateNow(action);
         }
     }
 
-    /// Runs `action`, during which this screen's window closing counts as [CloseReason#SCREEN] and **leaves the
-    /// screens below alone**, because navigation moves on from it.
-    void handOff(@NotNull Runnable action) {
-        handingOff = true;
-        ownCloseReason = CloseReason.SCREEN;
+    /// Runs `opening`, during which this screen's window closing for another one **pauses it quietly**.
+    ///
+    /// @return what `opening` returned
+    boolean stepAside(@NotNull BooleanSupplier opening) {
+        pausing = true;
+        pausingSilently = true;
         try {
-            action.run();
+            return opening.getAsBoolean();
         } finally {
-            handingOff = false;
-            ownCloseReason = null;
+            pausing = false;
+            pausingSilently = false;
+        }
+    }
+
+    /// Shows this screen again if it paused for an opening that then failed. If that fails too, the stack ends.
+    void restore() {
+        if (paused && !isClosed()) {
+            resume();
         }
     }
 
     /// Brings this paused screen back over whatever the viewer looks at, with the same items and state.
     ///
-    /// @return whether it shows again. If another plugin refused it, it closed.
+    /// @return whether it shows again. If another plugin refused it, it closed and **ended the screens below**.
     boolean resume() {
         if (isClosed() || !paused) {
             return false;
         }
         paused = false;
+        boolean announced = pauseAnnounced;
+        pauseAnnounced = false;
         if (gate != null) {
             gate.resume();
         }
@@ -337,7 +382,9 @@ final class InventorySession implements MenuContext {
             return false;
         }
         index.put(this);
-        dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenResumeEvent(viewer), viewer)));
+        if (announced) {
+            broadcast(new ScreenResumeEvent(viewer));
+        }
         return true;
     }
 
@@ -459,16 +506,18 @@ final class InventorySession implements MenuContext {
             window.clear();
             return true;
         }
-        if (pausing) {
-            pause();
+        // Only the close the opening window causes pauses. Anything else on the way, like a death, still ends it.
+        if (pausing && reason == CloseReason.OPENED_OTHER) {
+            pause(!pausingSilently);
             return false;
         }
 
         CloseReason own = ownCloseReason;
         CloseReason actual = own != null ? own : reason;
-        if (lock.holds(actual, viewer)) {
+        if (holds(actual)) {
+            window.detach();
             window.clear();
-            dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseBlockedEvent(viewer, actual), viewer)));
+            broadcast(new ScreenCloseBlockedEvent(viewer, actual));
             if (lock.tryReopen()) {
                 relocking = true;
                 scope.domain().executeLater(1, this::relock);
@@ -478,6 +527,18 @@ final class InventorySession implements MenuContext {
                     + " was closed too often too quickly, so it stays closed");
         }
         finishClose(actual);
+        return true;
+    }
+
+    /// Ends a locked screen waiting to open again when its viewer quits, so it still hears the close.
+    ///
+    /// @return whether it ended
+    boolean endWaiting(@NotNull CloseReason reason) {
+        if (!relocking || isClosed()) {
+            return false;
+        }
+        relocking = false;
+        finishClose(reason);
         return true;
     }
 
@@ -543,20 +604,24 @@ final class InventorySession implements MenuContext {
 
     /// Ends the session. A screen on top of a stack that closes for any reason but navigation **ends the screens below
     /// too**, top first.
+    ///
+    /// Failing close handlers and cleanups are reported, and **never stop the screens below from ending**.
     private void finishClose(@NotNull CloseReason reason) {
         boolean endsStack = !handingOff && !paused;
         closing = true;
+        window.detach();
         try {
-            dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseEvent(viewer, reason), viewer)));
+            broadcast(new ScreenCloseEvent(viewer, reason));
         } finally {
+            window.clear();
             try {
-                window.clear();
-            } finally {
                 scope.close();
+            } catch (RuntimeException exception) {
+                scope.domain().report(exception);
             }
         }
-        InventorySession below = parent;
-        if (endsStack && below != null && !below.isClosed()) {
+        InventorySession below = openBelow();
+        if (endsStack && below != null) {
             below.endStack(reason);
         }
     }
@@ -566,12 +631,49 @@ final class InventorySession implements MenuContext {
         finishClose(reason);
     }
 
-    private void pause() {
+    /// Pauses without letting anything reach the closing window, whose items the game hands back to the player.
+    private void pause(boolean announce) {
         paused = true;
+        pauseAnnounced = announce;
+        window.detach();
         window.clear();
-        dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenPauseEvent(viewer), viewer)));
+        if (!announce) {
+            return;
+        }
         if (gate != null && options.freezesWhilePaused()) {
             gate.pause();
+        }
+        broadcast(new ScreenPauseEvent(viewer));
+    }
+
+    private void navigateNow(@NotNull Runnable action) {
+        if (!opened || paused || relocking || navigating || isClosed()) {
+            return;
+        }
+        navigating = true;
+        try {
+            action.run();
+        } finally {
+            navigating = false;
+        }
+    }
+
+    /// Whether the lock undoes closing for `reason`. A failing `closable` signal counts as closable.
+    private boolean holds(@NotNull CloseReason reason) {
+        try {
+            return lock.holds(reason, viewer);
+        } catch (RuntimeException exception) {
+            scope.domain().report(exception);
+            return false;
+        }
+    }
+
+    /// Sends `event` to the whole screen. A failing handler is reported, so closing and pausing always finish.
+    private void broadcast(@NotNull Object event) {
+        try {
+            dispatch(() -> canvas.broadcast(Dispatch.direct(event, viewer)));
+        } catch (RuntimeException exception) {
+            scope.domain().report(exception);
         }
     }
 
@@ -597,6 +699,7 @@ final class InventorySession implements MenuContext {
         shownTitle = wantedTitle;
         if (window.reopen(shownTitle)) {
             index.put(this);
+            lock.reopened();
         } else {
             index.remove(this);
             finishClose(CloseReason.PLUGIN);
