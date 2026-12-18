@@ -7,17 +7,16 @@ import dev.blitical.aphrodite.core.reactive.ForwardingScope;
 import dev.blitical.aphrodite.element.RenderContext;
 import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.ListenOptions;
-import dev.blitical.aphrodite.event.TargetedEvent;
 import dev.blitical.aphrodite.reactive.Scope;
 import java.util.Objects;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 /// The [RenderContext] of one mounted element, page or canvas.
 ///
 /// - A subscription goes into this context's own chain, which targeted routing walks, and **also** into the session's
-///   broadcast chain unless its type can only ever be targeted.
+///   broadcast chain, for events sent to the whole screen. Even targeted event types can arrive that way, when a
+///   resolver sends them to the whole screen.
 /// - It holds a lease on the bridge channel for its type while it lasts, so bridges subscribe only to what is used.
 public class MountContext extends ForwardingScope implements RenderContext {
 
@@ -49,9 +48,7 @@ public class MountContext extends ForwardingScope implements RenderContext {
             Object channel = lease.channel();
             HandlerChain broadcast = environment.broadcast();
             Subscription<E> local = handlers.add(type, channel, handler);
-            Subscription<E> shared = TargetedEvent.class.isAssignableFrom(type)
-                    ? null
-                    : broadcast.add(type, channel, handler);
+            Subscription<E> shared = broadcast.add(type, channel, handler);
             onCleanup(() -> {
                 unsubscribe(local, shared);
                 lease.release();
@@ -72,10 +69,8 @@ public class MountContext extends ForwardingScope implements RenderContext {
         }
     }
 
-    private void unsubscribe(@NotNull Subscription<?> local, @Nullable Subscription<?> shared) {
+    private void unsubscribe(@NotNull Subscription<?> local, @NotNull Subscription<?> shared) {
         handlers.remove(local);
-        if (shared != null) {
-            environment.broadcast().remove(shared);
-        }
+        environment.broadcast().remove(shared);
     }
 }

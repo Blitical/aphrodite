@@ -14,7 +14,6 @@ import dev.blitical.aphrodite.core.render.RenderRecord;
 import dev.blitical.aphrodite.core.render.RenderRegistry;
 import dev.blitical.aphrodite.event.ScreenCloseEvent;
 import dev.blitical.aphrodite.event.Target;
-import dev.blitical.aphrodite.event.TargetedEvent;
 import dev.blitical.aphrodite.inventory.ClickArea;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
@@ -363,13 +362,7 @@ final class InventorySession implements MenuContext {
         }
         if (target == null) {
             Dispatch dispatch = new Dispatch(event, channel, viewer, null, late, null);
-            dispatch(() -> {
-                if (event instanceof TargetedEvent) {
-                    canvas.dispatch(dispatch, -1);
-                } else {
-                    canvas.broadcast(dispatch);
-                }
-            });
+            dispatch(() -> canvas.broadcast(dispatch));
             return;
         }
 
