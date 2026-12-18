@@ -31,6 +31,11 @@ final class SessionIndex {
         return session != null && session.owns(view) ? session : null;
     }
 
+    /// The session opened last for `viewer`, or null, without checking which window they look at. **Any thread.**
+    @Nullable InventorySession latest(@NotNull HumanEntity viewer) {
+        return sessions.get(viewer.getUniqueId());
+    }
+
     /// The session behind the window `viewer` has open, or null.
     @Nullable InventorySession find(@NotNull HumanEntity viewer) {
         return find(viewer, viewer.getOpenInventory());

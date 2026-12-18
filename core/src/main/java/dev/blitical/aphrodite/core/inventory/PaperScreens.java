@@ -85,17 +85,21 @@ public final class PaperScreens implements Screens, ScreenRouter {
             @Nullable Object channel) {
         Domain domain = reactive.domain(viewer);
         if (domain.isOwnerThread()) {
-            deliver(viewer, event, target, channel, false);
-        } else {
-            domain.execute(() -> deliver(viewer, event, target, channel, true));
+            InventorySession session = index.find(viewer);
+            if (session != null) {
+                session.deliver(event, target, channel, false);
+            }
+            return;
         }
-    }
 
-    private void deliver(@NotNull Player viewer, @NotNull Object event, @Nullable Target target,
-            @Nullable Object channel, boolean late) {
-        InventorySession session = index.find(viewer);
-        if (session != null) {
-            session.deliver(event, target, channel, late);
+        // An event for this screen must not reach one the viewer opens before the hand-over runs.
+        InventorySession expected = index.latest(viewer);
+        if (expected != null) {
+            domain.execute(() -> {
+                if (index.find(viewer) == expected) {
+                    expected.deliver(event, target, channel, true);
+                }
+            });
         }
     }
 
