@@ -35,14 +35,16 @@ public final class PaperScreens implements Screens, ScreenRouter {
     private final @NotNull Reactive reactive;
     private final @NotNull ScreenGuard<InventorySession> guard = new ScreenGuard<>();
     private final @NotNull SessionIndex index = new SessionIndex();
-    private final @NotNull PendingInputs inputs = new PendingInputs();
-    private final @NotNull Listener listener = new InventoryListener(guard, index, inputs);
+    private final @NotNull PendingInputs inputs;
+    private final @NotNull Listener listener;
     private final @NotNull SessionEnvironment environment;
 
     public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive, @NotNull EventInterest interest,
             @NotNull PacketFeatures packets) {
         this.host = Objects.requireNonNull(host, "host");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
+        this.inputs = new PendingInputs(host);
+        this.listener = new InventoryListener(guard, index, inputs);
         this.environment = new SessionEnvironment(reactive, interest, packets, WALL_CLOCK_TICKS, guard, index,
                 inputs, host.getLogger());
     }

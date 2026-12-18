@@ -38,6 +38,13 @@ public record SignPrompt(@NotNull List<Component> lines, @NotNull Material sign,
         }
     }
 
+    /// A prompt waiting two minutes.
+    ///
+    /// @throws IllegalArgumentException if there aren't four lines or `sign` isn't a standing sign
+    public SignPrompt(@NotNull List<Component> lines, @NotNull Material sign) {
+        this(lines, sign, DEFAULT_TIMEOUT_TICKS);
+    }
+
     /// An oak sign starting with these four lines, waiting two minutes.
     ///
     /// @throws IllegalArgumentException if there aren't four lines

@@ -4,6 +4,7 @@ import dev.blitical.aphrodite.inventory.input.SignPrompt;
 import io.papermc.paper.math.BlockPosition;
 import io.papermc.paper.math.Position;
 import java.util.Objects;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -14,37 +15,34 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.sign.Side;
 import org.bukkit.block.sign.SignSide;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 /// A sign **only the viewer sees**, placed close enough for the client to let them edit it. Viewer's thread only.
 ///
-/// - It sits two blocks below their feet, which is usually inside the ground, and in their own region.
-/// - The real block is **remembered when the sign appears**, so restoring it never reads a region the viewer may
-///   have walked into meanwhile.
+/// - It sits a few blocks below their feet, which is usually inside the ground. Successive signs take turns over
+///   [#SPOTS] spots, so a late reply to one never lands on the next.
+/// - Taking it away shows **the block as it is by then**, read on the thread that owns it.
 final class FakeSign {
 
-    private static final int DEPTH = 2;
+    /// How many spots a viewer's signs take turns over.
+    static final int SPOTS = 4;
+
+    private static final int @NotNull [] @NotNull [] OFFSETS = {{0, -2, 0}, {0, -3, 0}, {1, -2, 0}, {0, -2, 1}};
 
     private final @NotNull Location at;
-    private final @NotNull BlockData realBlock;
-    private final @Nullable TileState realState;
 
-    private FakeSign(@NotNull Location at, @NotNull BlockData realBlock, @Nullable TileState realState) {
+    private FakeSign(@NotNull Location at) {
         this.at = Objects.requireNonNull(at, "at");
-        this.realBlock = Objects.requireNonNull(realBlock, "realBlock");
-        this.realState = realState;
     }
 
-    /// Shows a sign with the prompt's lines to `viewer`.
-    static @NotNull FakeSign place(@NotNull Player viewer, @NotNull SignPrompt prompt) {
+    /// Shows a sign with the prompt's lines to `viewer`, at spot `spot` of theirs.
+    static @NotNull FakeSign place(@NotNull Player viewer, @NotNull SignPrompt prompt, int spot) {
+        int[] offset = OFFSETS[Objects.checkIndex(spot, SPOTS)];
         Location feet = viewer.getLocation();
         World world = feet.getWorld();
-        int y = Math.clamp(feet.getBlockY() - DEPTH, world.getMinHeight(), world.getMaxHeight() - 1);
-        Location at = new Location(world, feet.getBlockX(), y, feet.getBlockZ());
-        Block block = at.getBlock();
-        BlockState state = block.getState();
-        FakeSign fake = new FakeSign(at, block.getBlockData(), state instanceof TileState tile ? tile : null);
+        int y = Math.clamp(feet.getBlockY() + offset[1], world.getMinHeight(), world.getMaxHeight() - 1);
+        Location at = new Location(world, feet.getBlockX() + offset[0], y, feet.getBlockZ() + offset[2]);
 
         Sign sign = (Sign) prompt.sign().createBlockData().createBlockState();
         SignSide front = sign.getSide(Side.FRONT);
@@ -53,7 +51,7 @@ final class FakeSign {
         }
         viewer.sendBlockChange(at, sign.getBlockData());
         viewer.sendBlockUpdate(at, sign);
-        return fake;
+        return new FakeSign(at);
     }
 
     @NotNull World world() {
@@ -69,15 +67,38 @@ final class FakeSign {
         viewer.openVirtualSign(position(), Side.FRONT);
     }
 
-    /// Shows `viewer` the real block again, as it was when the sign appeared.
-    void restore(@NotNull Player viewer) {
+    /// Shows `viewer` the real block again. It is read where it lives, then shown on the viewer's thread.
+    void restore(@NotNull Player viewer, @NotNull Plugin host) {
+        if (Bukkit.isOwnedByCurrentRegion(at)) {
+            if (isLoaded()) {
+                Block block = at.getBlock();
+                show(viewer, block.getBlockData(), block.getState());
+            }
+            return;
+        }
+        host.getServer().getRegionScheduler().execute(host, at, () -> {
+            if (!isLoaded()) {
+                return;
+            }
+            Block block = at.getBlock();
+            BlockData data = block.getBlockData();
+            BlockState state = block.getState();
+            viewer.getScheduler().run(host, task -> show(viewer, data, state), null);
+        });
+    }
+
+    /// An unloaded block is gone from the client too, so there is nothing to show again.
+    private boolean isLoaded() {
+        return at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+    }
+
+    private void show(@NotNull Player viewer, @NotNull BlockData data, @NotNull BlockState state) {
         if (!viewer.isOnline() || !viewer.getWorld().equals(at.getWorld())) {
             return;
         }
-        viewer.sendBlockChange(at, realBlock);
-        TileState state = realState;
-        if (state != null) {
-            viewer.sendBlockUpdate(at, state);
+        viewer.sendBlockChange(at, data);
+        if (state instanceof TileState tile) {
+            viewer.sendBlockUpdate(at, tile);
         }
     }
 }

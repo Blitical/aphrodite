@@ -12,8 +12,9 @@ import org.jetbrains.annotations.NotNull;
 /// A question waiting for the viewer's answer. **Any thread**: the answer callbacks hand over to the viewer's own.
 sealed interface Waiting permits Waiting.Sign, Waiting.Chat {
 
-    /// Waits for the front of the sign at `at` in world `world` to be edited.
-    record Sign(@NotNull UUID world, @NotNull BlockPosition at, @NotNull Consumer<List<Component>> answer)
+    /// Waits for the front of the sign at `at` in world `world` to be edited. `spot` is which of the viewer's sign
+    /// spots it took.
+    record Sign(@NotNull UUID world, @NotNull BlockPosition at, int spot, @NotNull Consumer<List<Component>> answer)
             implements Waiting {
 
         public Sign {

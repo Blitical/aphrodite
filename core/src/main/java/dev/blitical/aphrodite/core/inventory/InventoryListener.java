@@ -28,9 +28,9 @@ import org.bukkit.event.inventory.PrepareGrindstoneEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.inventory.PrepareSmithingEvent;
 import org.bukkit.event.inventory.TradeSelectEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTakeLecternBookEvent;
-import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.InventoryView;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -148,17 +148,17 @@ final class InventoryListener implements Listener {
         }
     }
 
-    /// Only a world change ends it: the fake sign and the question belong to the world it was asked in.
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onTeleport(@NotNull PlayerTeleportEvent event) {
-        if (!event.getFrom().getWorld().equals(event.getTo().getWorld())) {
-            endInputs(event.getPlayer(), CloseReason.TELEPORT);
-        }
+    /// Only a world change ends it: the fake sign and the question belong to the world it was asked in. Paper also
+    /// fires this for the respawn after the end credits, which no teleport event announces.
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldChange(@NotNull PlayerChangedWorldEvent event) {
+        endInputs(event.getPlayer(), CloseReason.TELEPORT);
     }
 
         /// A locked screen waiting a tick to open again has no window the game could close, so it ends here.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(@NotNull PlayerQuitEvent event) {
+        inputs.forget(event.getPlayer().getUniqueId());
         for (InventorySession session : index.waitingFor(event.getPlayer())) {
             if (session.endWaiting(CloseReason.DISCONNECT)) {
                 index.remove(session);

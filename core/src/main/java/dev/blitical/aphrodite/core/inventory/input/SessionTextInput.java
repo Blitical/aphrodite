@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -18,12 +19,16 @@ import org.jetbrains.annotations.Nullable;
 
 /// The [TextInput] of one screen. **One question at a time**; the screen pauses while it is open.
 ///
-/// - The answer, the timeout, the caller cancelling the future and the screen ending all race to settle a
-///   question. [PendingInputs#claim] lets exactly one of them win.
+/// - The answer, the timeout, the caller settling the future, like through `orTimeout`, and the screen ending all
+///   race to settle a question. [PendingInputs#claim] lets exactly one of them win.
+/// - **An answer that won still counts when the screen ends right after**: the future gets it, but the screen stays
+///   gone.
 /// - Everything settles on the viewer's own thread.
 public final class SessionTextInput implements TextInput {
 
     private static final @NotNull PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
+    /// What [Asking#outcome] holds once the question ended without an answer that won.
+    private static final @NotNull Object ENDED = new Object();
 
     private final @NotNull InputHost host;
     private final @NotNull PendingInputs pending;
@@ -74,17 +79,16 @@ public final class SessionTextInput implements TextInput {
             return;
         }
         Player viewer = host.viewer();
-        FakeSign sign = FakeSign.place(viewer, prompt);
+        int spot = pending.nextSignSpot(viewerId());
+        FakeSign sign = FakeSign.place(viewer, prompt, spot);
         Object token = new Object();
-        Waiting.Sign question = new Waiting.Sign(sign.world().getUID(), sign.position(), lines -> onOwner(() -> {
-            if (finish(token) != null) {
-                future.complete(lines.stream().map(PLAIN::serialize).toList());
-            }
-        }));
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        Waiting.Sign question = new Waiting.Sign(sign.world().getUID(), sign.position(), spot,
+                lines -> won(token, outcome, () -> future.complete(lines.stream().map(PLAIN::serialize).toList())));
         Timer timeout = host.scope().timeout(prompt.timeoutTicks(), () -> expire(token, question));
-        start(new Asking(token, question, future, () -> {
+        start(new Asking(token, question, future, outcome, () -> {
             timeout.close();
-            sign.restore(viewer);
+            sign.restore(viewer, pending.host());
         }));
         sign.open(viewer);
     }
@@ -95,34 +99,50 @@ public final class SessionTextInput implements TextInput {
             return;
         }
         Object token = new Object();
-        Waiting.Chat question = new Waiting.Chat(message -> onOwner(() -> {
-            if (finish(token) == null) {
-                return;
-            }
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        Waiting.Chat question = new Waiting.Chat(message -> {
             String text = PLAIN.serialize(message);
             String cancelWord = prompt.cancelWord();
-            if (cancelWord != null && text.strip().equalsIgnoreCase(cancelWord)) {
-                future.cancel(false);
-            } else {
-                future.complete(text);
-            }
-        }));
+            boolean cancelled = cancelWord != null && text.strip().equalsIgnoreCase(cancelWord);
+            won(token, outcome, () -> {
+                if (cancelled) {
+                    future.cancel(false);
+                } else {
+                    future.complete(text);
+                }
+            });
+        });
         Timer timeout = host.scope().timeout(prompt.timeoutTicks(), () -> expire(token, question));
-        start(new Asking(token, question, future, timeout::close));
+        start(new Asking(token, question, future, outcome, timeout::close));
         host.viewer().sendMessage(prompt.message());
     }
 
     private void start(@NotNull Asking asking) {
         current = asking;
         pending.start(viewerId(), asking.question());
-        // Cancelling the future, or a timeout added to it, takes the question back too.
+        // The caller settling the future, like by cancelling it or through a timeout added to it, takes the question
+        // back too. When Aphrodite settled it, the question is already claimed, so this does nothing.
         asking.future().whenComplete((result, error) -> {
-            if (asking.future().isCancelled() && !ended) {
+            if (!ended) {
                 onOwner(() -> {
                     if (pending.claim(viewerId(), asking.question())) {
                         finish(asking.token());
                     }
                 });
+            }
+        });
+    }
+
+    /// Records the claimed answer of question `token`, then settles it on the viewer's thread. If the screen ended
+    /// first, the answer still settles the future.
+    private void won(@NotNull Object token, @NotNull AtomicReference<Object> outcome, @NotNull Runnable settle) {
+        if (outcome.compareAndExchange(null, settle) == ENDED) {
+            onOwner(settle);
+            return;
+        }
+        onOwner(() -> {
+            if (finish(token) != null) {
+                settle.run();
             }
         });
     }
@@ -149,14 +169,19 @@ public final class SessionTextInput implements TextInput {
         return asking;
     }
 
-    private void end(@NotNull Asking asking) {
+    /// @return whether ending claimed the question. If not, an answer claimed it and is on its way.
+    private boolean end(@NotNull Asking asking) {
         current = null;
-        pending.claim(viewerId(), asking.question());
+        boolean claimed = pending.claim(viewerId(), asking.question());
+        if (asking.question() instanceof Waiting.Sign sign) {
+            pending.retire(viewerId(), sign);
+        }
         try {
             asking.cleanup().run();
         } catch (RuntimeException exception) {
             host.scope().domain().report(exception);
         }
+        return claimed;
     }
 
     /// Cancels everything still open, because the screen ended.
@@ -167,8 +192,14 @@ public final class SessionTextInput implements TextInput {
         }
         requested.clear();
         Asking asking = current;
-        if (asking != null) {
-            end(asking);
+        if (asking == null) {
+            return;
+        }
+        boolean claimed = end(asking);
+        Object won = asking.outcome().getAndSet(ENDED);
+        if (won instanceof Runnable settle) {
+            settle.run();
+        } else if (claimed) {
             asking.future().cancel(false);
         }
     }
@@ -192,12 +223,14 @@ public final class SessionTextInput implements TextInput {
         }
     }
 
-    /// The open question. `token` tells its answer apart from the answers of earlier questions.
+    /// The open question. `token` tells its answer apart from the answers of earlier questions. `outcome` holds how
+    /// the claimed answer settles the future, or [#ENDED].
     private record Asking(@NotNull Object token, @NotNull Waiting question, @NotNull CompletableFuture<?> future,
-            @NotNull Runnable cleanup) {
+            @NotNull AtomicReference<Object> outcome, @NotNull Runnable cleanup) {
 
         private Asking {
             Objects.requireNonNull(token, "token");
+            Objects.requireNonNull(outcome, "outcome");
             Objects.requireNonNull(question, "question");
             Objects.requireNonNull(future, "future");
             Objects.requireNonNull(cleanup, "cleanup");
