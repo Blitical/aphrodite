@@ -4,6 +4,8 @@ import dev.blitical.aphrodite.Aphrodite;
 import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.core.event.bridge.EventHub;
 import dev.blitical.aphrodite.core.inventory.PaperScreens;
+import dev.blitical.aphrodite.core.platform.BootBanner;
+import dev.blitical.aphrodite.core.platform.PacketEventsProbe;
 import dev.blitical.aphrodite.core.reactive.paper.PaperReactive;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
@@ -37,15 +39,19 @@ public final class AphroditeRuntime implements AutoCloseable {
 
     public static @NotNull AphroditeRuntime start(@NotNull Plugin host) {
         Objects.requireNonNull(host, "host");
+        long started = System.nanoTime();
         PaperReactive reactive = new PaperReactive(host);
         EventHub events = new EventHub(host);
         PaperScreens screens = new PaperScreens(host, reactive, events);
         events.routeTo(screens);
-        Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive, events, screens);
+        PacketEventsProbe packetEvents = new PacketEventsProbe(host);
+        Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive, events, screens,
+                packetEvents);
 
         AphroditeProvider.register(aphrodite);
         host.getServer().getServicesManager().register(Aphrodite.class, aphrodite, host, ServicePriority.Normal);
         host.getServer().getPluginManager().registerEvents(screens.listener(), host);
+        BootBanner.print(host, (System.nanoTime() - started) / 1_000_000, packetEvents.state());
         return new AphroditeRuntime(aphrodite, reactive, screens, events);
     }
 

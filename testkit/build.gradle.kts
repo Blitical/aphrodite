@@ -21,6 +21,7 @@ val serverPluginJars = configurations.resolvable("serverPluginJars") {
 
 dependencies {
     compileOnly(project(":api"))
+    compileOnly(libs.packetevents.spigot)
     serverPlugins(project(":plugin"))
 }
 
@@ -30,4 +31,7 @@ tasks.withType<RunServer>().configureEach {
     pluginJars.from(tasks.shadowJar.flatMap { it.archiveFile }, serverPluginJars)
     jvmArgs("-Xms2G", "-Xmx2G")
     systemProperty("com.mojang.eula.agree", true)
+    downloadPlugins {
+        modrinth("packetevents", "${libs.versions.packetevents.get()}+spigot")
+    }
 }

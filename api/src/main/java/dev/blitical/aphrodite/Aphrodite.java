@@ -33,4 +33,16 @@ public interface Aphrodite {
     @NotNull Events events();
 
     @NotNull Screens screens();
+
+    /// Whether [PacketEvents](https://modrinth.com/plugin/packetevents) is installed, enabled and recent enough for
+    /// the features that need it.
+    boolean hasPacketEvents();
+
+    /// Fails unless [#hasPacketEvents()]. Features that only work with PacketEvents call this first.
+    ///
+    /// - The failure is also **logged as severe**, with a stack trace, so a missing PacketEvents is easy to spot.
+    /// - **Shaded:** add `packetevents` to your plugin's `softdepend`, so it is enabled before you use it.
+    ///
+    /// @throws IllegalStateException if PacketEvents is missing, disabled or too old
+    void requirePacketEvents();
 }
