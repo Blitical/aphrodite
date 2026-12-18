@@ -37,15 +37,13 @@ public interface InventoryClick extends TargetedEvent {
     ///
     /// - It is `true` when the clicked item or the cursor item carries an id that was replaced, or that this screen
     ///   never issued.
-    /// - **It can't detect "clicked just as the slot changed".** The server reads the clicked item from its own
-    ///   inventory, which already holds the new item, so that click looks current.
+    /// - **With PacketEvents, it is also `true` for a click made just as the slots changed**, before the client got
+    ///   the new items. Without it, such a click looks current, since the server reads the clicked item from its
+    ///   own inventory, which already holds the new one.
     /// - **Ids follow what a slot looks like, not which element drew it.** A button replaced by an identical-looking
     ///   one keeps its id, so the click goes to whichever element shows there now.
     /// - For buttons where acting on an outdated view is harmful, like buy or confirm buttons, add
     ///   [Item#debounce(long)], and still check on the server that the action is allowed.
-    ///
-    /// Telling exactly what the client saw would need a future protocol bridge that compares the container's
-    /// `stateId`. Aphrodite doesn't do that yet.
     boolean stale();
 
     /// Whether **Paper or another plugin refused this click** before Aphrodite saw it, like for a spectator or in a

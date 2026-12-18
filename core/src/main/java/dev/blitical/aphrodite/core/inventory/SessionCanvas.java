@@ -12,6 +12,7 @@ import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.layout.Area;
+import dev.blitical.aphrodite.layout.Canvas;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
@@ -159,6 +160,11 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     @Override
     public int height() {
         return canvas.height();
+    }
+
+    @Override
+    public @NotNull Canvas<ItemCell> lowerInventory() {
+        return session.lowerInventory().canvas();
     }
 
     @Override

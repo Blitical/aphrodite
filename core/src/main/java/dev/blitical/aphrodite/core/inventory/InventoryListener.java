@@ -236,10 +236,13 @@ final class InventoryListener implements Listener {
         }
     }
 
+    /// The screen owns its slots, so the game never fills them from the recipe book. The screen hears the click.
     @EventHandler
     public void onRecipeBookClick(@NotNull PlayerRecipeBookClickEvent event) {
-        if (index.find(event.getPlayer()) != null) {
+        InventorySession session = index.find(event.getPlayer());
+        if (session != null) {
             event.setCancelled(true);
+            session.handleRecipeBookClick(event.getRecipe(), event.isMakeAll());
         }
     }
 

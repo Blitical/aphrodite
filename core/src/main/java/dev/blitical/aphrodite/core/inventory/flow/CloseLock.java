@@ -49,6 +49,11 @@ public final class CloseLock {
         return lockable && !closable.peek().peek() && !viewer.hasPermission(BYPASS_PERMISSION);
     }
 
+    /// Whether the player can't close the screen themselves right now. **Tracked**, so an effect follows it.
+    public boolean locksPlayer(@NotNull Player viewer) {
+        return !closable.get().get() && !viewer.hasPermission(BYPASS_PERMISSION);
+    }
+
     /// Counts one reopen. **False once the screen was reopened too often in a row**, so it should close instead.
     public boolean tryReopen() {
         if (reopens >= MAX_REOPENS_IN_A_ROW) {

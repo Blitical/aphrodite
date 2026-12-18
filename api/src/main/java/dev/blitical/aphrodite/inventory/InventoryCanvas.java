@@ -72,6 +72,22 @@ public interface InventoryCanvas extends Canvas<ItemCell>, ScreenNavigator {
     /// @throws IllegalStateException if called from another thread
     void title(@NotNull Signal<Component> title);
 
+    /// The **player's own inventory below the screen**, as a canvas this screen draws over. **Needs PacketEvents.**
+    ///
+    /// - It is 9 wide and 4 tall: the three main rows, then the hotbar as the bottom row.
+    /// - **Once asked for, the player sees only what this canvas draws there**, and empty cells elsewhere. Their real
+    ///   items come back when the screen's window goes away.
+    /// - Clicks there go to what is drawn, and never move the player's items. Dragging across it is refused.
+    /// - The player's items stay safe on the server the whole time.
+    ///
+    /// ```java
+    /// Canvas<ItemCell> below = ui.lowerInventory();
+    /// below.set(4, 3, Item.of(closeButton).onClick(click -> ui.close()));
+    /// ```
+    ///
+    /// @throws IllegalStateException if PacketEvents is missing
+    @NotNull Canvas<ItemCell> lowerInventory();
+
     /// Whether the player can close this screen themselves. **Not closable?** Escape opens it again right away, and
     /// the screen hears a [dev.blitical.aphrodite.event.lifecycle.ScreenCloseBlockedEvent].
     ///

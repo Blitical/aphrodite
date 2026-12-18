@@ -12,11 +12,15 @@ import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.protocol.recipe.RecipePropertySet;
 import com.github.retrooper.packetevents.protocol.recipe.SingleInputOptionDisplay;
+import com.github.retrooper.packetevents.protocol.recipe.display.ShapedCraftingRecipeDisplay;
+import com.github.retrooper.packetevents.protocol.recipe.display.slot.EmptySlotDisplay;
 import com.github.retrooper.packetevents.protocol.recipe.display.slot.ItemStackSlotDisplay;
+import com.github.retrooper.packetevents.protocol.recipe.display.slot.SlotDisplay;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientClickWindowButton;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCraftRecipeResponse;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDeclareRecipes;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerOpenWindow;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMapData;
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,7 +29,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -38,18 +44,21 @@ import org.jetbrains.annotations.Nullable;
 /// - The recipes the server sends each player are **remembered**, so a replaced stonecutter list can be put back.
 ///   Players already online when this starts get their recipes resent once, so they are remembered too.
 /// - Packets Aphrodite sends itself skip every listener, so they are never remembered as the real ones.
-/// - Each player's **open window** is remembered, so a button clicked in a window that was already replaced is left to
-///   the server, which ignores it.
+/// - Each player's **open window** is tracked by [WindowPackets], so a button clicked in a window that was already
+///   replaced is left to the server, which ignores it.
 final class PacketEventsHooks implements PacketHooks, AutoCloseable {
+
+    private static final int MAP_SIZE = 128;
 
     private final @NotNull Plugin host;
     private final @NotNull Map<UUID, Recipes> recipes = new ConcurrentHashMap<>();
     private final @NotNull Map<UUID, IntConsumer> buttons = new ConcurrentHashMap<>();
-    private final @NotNull Map<UUID, Integer> windows = new ConcurrentHashMap<>();
+    private final @NotNull WindowPackets windows;
     private final @NotNull PacketListenerCommon listener;
 
     PacketEventsHooks(@NotNull Plugin host) {
         this.host = Objects.requireNonNull(host, "host");
+        this.windows = new WindowPackets(host);
         this.listener = PacketEvents.getAPI().getEventManager().registerListener(new Listener());
         if (!host.getServer().getOnlinePlayers().isEmpty()) {
             host.getServer().getGlobalRegionScheduler().execute(host, () -> host.getServer().updateRecipes());
@@ -99,8 +108,73 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     }
 
     @Override
+    public boolean retitle(@NotNull Player viewer, @NotNull Component title) {
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        return user != null && windows.retitle(user, viewer.getUniqueId(), title);
+    }
+
+    @Override
+    public boolean clickedStale(@NotNull Player viewer, int rawSlot) {
+        return windows.clickedStale(viewer.getUniqueId(), rawSlot);
+    }
+
+    @Override
+    public @NotNull Hook holdClose(@NotNull Player viewer, @NotNull BooleanSupplier holding, @NotNull Runnable held) {
+        return windows.holdClose(viewer.getUniqueId(), holding, held);
+    }
+
+    @Override
+    public @NotNull Overlay overlay(@NotNull Player viewer, int firstRawSlot) {
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        if (user == null) {
+            throw new IllegalStateException(viewer.getName() + " has no PacketEvents connection");
+        }
+        return windows.overlay(user, viewer, firstRawSlot);
+    }
+
+    @Override
+    public void showMap(@NotNull Player viewer, int mapId, byte @NotNull [] colors) {
+        if (colors.length != MAP_SIZE * MAP_SIZE) {
+            throw new IllegalArgumentException("A map picture has " + MAP_SIZE * MAP_SIZE + " pixels, got "
+                    + colors.length);
+        }
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        if (user != null) {
+            user.sendPacketSilently(new WrapperPlayServerMapData(mapId, (byte) 0, false, true, List.of(), MAP_SIZE,
+                    MAP_SIZE, 0, 0, colors));
+        }
+    }
+
+    @Override
+    public void showGhostRecipe(@NotNull Player viewer, int width, int height,
+            @NotNull List<@Nullable ItemStack> ingredients, @NotNull ItemStack result) {
+        if (ingredients.size() != width * height) {
+            throw new IllegalArgumentException("A " + width + " × " + height + " recipe has " + width * height
+                    + " ingredients, got " + ingredients.size());
+        }
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        if (user == null) {
+            return;
+        }
+        List<SlotDisplay<?>> grid = new ArrayList<>(ingredients.size());
+        for (ItemStack ingredient : ingredients) {
+            grid.add(display(ingredient));
+        }
+        ShapedCraftingRecipeDisplay recipe = new ShapedCraftingRecipeDisplay(width, height, grid, display(result),
+                EmptySlotDisplay.INSTANCE);
+        windows.withWindow(user, viewer.getUniqueId(),
+                window -> user.sendPacketSilently(new WrapperPlayServerCraftRecipeResponse(window.containerId(),
+                        recipe)));
+    }
+
+    @Override
     public void close() {
         PacketEvents.getAPI().getEventManager().unregisterListener(listener);
+    }
+
+    private static @NotNull SlotDisplay<?> display(@Nullable ItemStack item) {
+        return item == null || item.isEmpty() ? EmptySlotDisplay.INSTANCE
+                : new ItemStackSlotDisplay(SpigotConversionUtil.fromBukkitItemStack(item));
     }
 
     private record Recipes(@NotNull Map<ResourceLocation, RecipePropertySet> itemSets,
@@ -115,9 +189,8 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
             if (id == null) {
                 return;
             }
-            if (event.getPacketType() == PacketType.Play.Server.OPEN_WINDOW) {
-                windows.put(id, new WrapperPlayServerOpenWindow(event).getContainerId());
-            } else if (event.getPacketType() == PacketType.Play.Server.DECLARE_RECIPES) {
+            windows.onSend(event, id);
+            if (event.getPacketType() == PacketType.Play.Server.DECLARE_RECIPES) {
                 WrapperPlayServerDeclareRecipes packet = new WrapperPlayServerDeclareRecipes(event);
                 recipes.put(id, new Recipes(copy(packet.getItemSets()), copy(packet.getStonecutterRecipes())));
             }
@@ -126,7 +199,11 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
         @Override
         public void onPacketReceive(@NotNull PacketReceiveEvent event) {
             UUID id = event.getUser().getUUID();
-            if (event.getPacketType() != PacketType.Play.Client.CLICK_WINDOW_BUTTON || id == null) {
+            if (id == null) {
+                return;
+            }
+            windows.onReceive(event, id);
+            if (event.getPacketType() != PacketType.Play.Client.CLICK_WINDOW_BUTTON) {
                 return;
             }
             IntConsumer action = buttons.get(id);
@@ -134,8 +211,8 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
                 return;
             }
             WrapperPlayClientClickWindowButton packet = new WrapperPlayClientClickWindowButton(event);
-            Integer open = windows.get(id);
-            if (open == null || open == packet.getWindowId()) {
+            TrackedWindow open = windows.window(id);
+            if (open == null || open.containerId() == packet.getWindowId()) {
                 event.setCancelled(true);
                 action.accept(packet.getButtonId());
             }
@@ -147,7 +224,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
             if (id != null) {
                 recipes.remove(id);
                 buttons.remove(id);
-                windows.remove(id);
+                windows.forget(id);
             }
         }
 

@@ -61,6 +61,15 @@ public final class PacketFeatures implements AutoCloseable {
         return started;
     }
 
+    /// The packet hooks if PacketEvents is usable right now, started if needed, or null. **Never logs**, so screens
+    /// can use it to work better when PacketEvents happens to be there.
+    public synchronized @Nullable PacketHooks optional() {
+        if (closed || probe.usablePlugin() == null) {
+            return null;
+        }
+        return require();
+    }
+
     @Override
     public synchronized void close() {
         closed = true;

@@ -9,6 +9,9 @@ import dev.blitical.aphrodite.core.inventory.input.SessionTextInput;
 import dev.blitical.aphrodite.core.inventory.menu.MenuContext;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupport;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupports;
+import dev.blitical.aphrodite.core.inventory.window.LowerInventory;
+import dev.blitical.aphrodite.core.inventory.window.SessionClientDisplay;
+import dev.blitical.aphrodite.core.inventory.window.SessionPackets;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.core.packet.PacketHooks;
 import dev.blitical.aphrodite.core.reactive.ReactiveScope;
@@ -26,6 +29,8 @@ import dev.blitical.aphrodite.inventory.ClickArea;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.ItemIds;
+import dev.blitical.aphrodite.inventory.click.RecipeBookClick;
+import dev.blitical.aphrodite.inventory.display.ClientDisplay;
 import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
 import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
 import dev.blitical.aphrodite.inventory.input.TextInput;
@@ -43,6 +48,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -88,6 +94,7 @@ final class InventorySession implements MenuContext, InputHost {
     private final @NotNull RenderRegistry registry;
     private final @NotNull PacketFeatures packets;
     private final @NotNull MenuWindow window;
+    private final @NotNull SessionPackets windowPackets;
     private final @Nullable WindowSlot @NotNull [] liveSlots;
     private final @NotNull MutableSignal<Signal<Component>> titleSource;
     private final @NotNull List<MenuHandler<?>> menuHandlers = new ArrayList<>();
@@ -112,6 +119,7 @@ final class InventorySession implements MenuContext, InputHost {
     private boolean navigating;
     private boolean steppingOut;
     private boolean awaitingInput;
+    private @Nullable LowerInventory lower;
 
     private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull SessionEnvironment environment,
             @NotNull InventoryScreen screen, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
@@ -137,10 +145,12 @@ final class InventorySession implements MenuContext, InputHost {
 
         MenuSupport support = MenuSupports.of(kind);
         this.window = new MenuWindow(viewer, scope, kind, support);
+        this.windowPackets = new SessionPackets(viewer, packets.optional());
         this.liveSlots = new WindowSlot[size];
         this.controls = support.createControls(this);
         scope.provide(ScreenNavigator.KEY, navigator);
         scope.provide(TextInput.KEY, new SessionTextInput(this, environment.inputs()));
+        scope.provide(ClientDisplay.KEY, new SessionClientDisplay(viewer, packets));
     }
 
     /// Builds the session, runs the setup and opens the window, with nothing below it. **Viewer's thread only.**
@@ -184,6 +194,7 @@ final class InventorySession implements MenuContext, InputHost {
 
             // A live title still waiting for a value from another domain opens with the fixed title, then follows.
             scope.effect(session::followTitle);
+            scope.effect(session::followLock);
             session.shownTitle = session.wantedTitle;
             session.window.create(session.shownTitle);
             for (int slot = 0; slot < session.size; slot++) {
@@ -214,6 +225,7 @@ final class InventorySession implements MenuContext, InputHost {
                 return false;
             }
             session.opened = true;
+            session.showPackets();
             index.put(session);
             if (!session.wantedTitle.equals(session.shownTitle)) {
                 session.requestReopen();
@@ -275,6 +287,22 @@ final class InventorySession implements MenuContext, InputHost {
     @Override
     public @NotNull Player viewer() {
         return viewer;
+    }
+
+    /// The lower inventory this screen draws over, made the first time it is asked for.
+    ///
+    /// @throws IllegalStateException if PacketEvents is missing
+    @NotNull LowerInventory lowerInventory() {
+        LowerInventory drawn = lower;
+        if (drawn == null) {
+            drawn = new LowerInventory(scope, viewer, packets.require(), ItemCellTransparency.INSTANCE,
+                    environment.interest());
+            lower = drawn;
+            if (opened && !paused && window.isShowing()) {
+                drawn.show(window.current().getTopInventory().getSize());
+            }
+        }
+        return drawn;
     }
 
     @Override
@@ -531,11 +559,19 @@ final class InventorySession implements MenuContext, InputHost {
     void handleClick(@NotNull InventoryClickEvent event) {
         boolean deniedBefore = event.isCancelled();
         event.setCancelled(true);
+        int rawSlot = event.getRawSlot();
+        // Taken for every click, so the clicks remembered from the network stay in step with Paper's.
+        boolean sentEarly = windowPackets.clickedStale(rawSlot);
         if (isClosed()) {
             return;
         }
+        LowerInventory drawn = lower;
+        int lowerCell = drawn == null ? -1 : drawn.cellOf(rawSlot);
+        if (drawn != null && lowerCell >= 0) {
+            clickLower(event, drawn, lowerCell, sentEarly, deniedBefore);
+            return;
+        }
 
-        int rawSlot = event.getRawSlot();
         int windowSlot = window.windowSlot(event.getView(), rawSlot);
         ClickArea area = rawSlot < 0 ? ClickArea.OUTSIDE : windowSlot >= 0 ? ClickArea.TOP : ClickArea.PLAYER;
         int cell = windowSlot;
@@ -552,7 +588,7 @@ final class InventorySession implements MenuContext, InputHost {
                 cell = record.slot();
             }
         }
-        boolean stale = isOutdated(id) || isOutdated(cursorId);
+        boolean stale = sentEarly || isOutdated(id) || isOutdated(cursorId);
 
         Click click = new Click(viewer, target, rawSlot, area, event.getClick(), event.getAction(),
                 event.getHotbarButton(), cursorId, stale, deniedBefore);
@@ -560,6 +596,17 @@ final class InventorySession implements MenuContext, InputHost {
         Dispatch dispatch = new Dispatch(click, null, viewer, target, false, liveSlot(cell));
         dispatch(() -> canvas.dispatch(dispatch, clicked));
         event.setCancelled(deniedBefore || click.cancelsVanilla());
+    }
+
+    /// A click on the lower inventory the screen draws over goes to what is drawn there. **Vanilla never handles
+    /// it**, since the items the player sees there aren't theirs.
+    private void clickLower(@NotNull InventoryClickEvent event, @NotNull LowerInventory drawn, int cell,
+            boolean stale, boolean denied) {
+        Target target = Target.slot(event.getRawSlot());
+        Click click = new Click(viewer, target, event.getRawSlot(), ClickArea.PLAYER, event.getClick(),
+                event.getAction(), event.getHotbarButton(), ItemIds.read(event.getCursor()), stale, denied);
+        Dispatch dispatch = new Dispatch(click, null, viewer, target, false, null);
+        dispatch(() -> drawn.dispatch(dispatch, cell));
     }
 
     /// Cancels drags that touch the screen, and tells **each element they touch**. Drags only inside the viewer's own
@@ -570,13 +617,21 @@ final class InventorySession implements MenuContext, InputHost {
         Set<Integer> rawSlots = Set.copyOf(event.getRawSlots());
         List<Dispatch> touched = new ArrayList<>();
         List<Integer> cells = new ArrayList<>();
+        LowerInventory drawn = lower;
+        boolean overLower = false;
         for (int rawSlot : rawSlots) {
             int windowSlot = window.windowSlot(view, rawSlot);
             if (windowSlot >= 0) {
                 touched.add(dragDispatch(event, rawSlots, rawSlot, windowSlot, cells, deniedBefore));
+            } else if (drawn != null && drawn.cellOf(rawSlot) >= 0) {
+                overLower = true;
             }
         }
         if (touched.isEmpty()) {
+            // The lower inventory shows the screen's items, so dragging the player's own items across it is refused.
+            if (overLower) {
+                event.setCancelled(true);
+            }
             return;
         }
         event.setCancelled(true);
@@ -700,6 +755,13 @@ final class InventorySession implements MenuContext, InputHost {
         return new Dispatch(drag, null, viewer, target, false, liveSlot(cell));
     }
 
+    /// Tells the whole screen the viewer clicked `recipe` in their recipe book.
+    void handleRecipeBookClick(@NotNull NamespacedKey recipe, boolean makeAll) {
+        if (!isClosed() && !paused) {
+            broadcast(new RecipeBookClick(viewer, recipe, makeAll));
+        }
+    }
+
     /// Hands a Paper event about this window to the menu controls.
     void handleMenuEvent(@NotNull Event event) {
         if (isClosed()) {
@@ -743,6 +805,7 @@ final class InventorySession implements MenuContext, InputHost {
         // A screen waiting for typed text is still the top one, even though it paused.
         boolean endsStack = !handingOff && (!paused || awaitingInput);
         closing = true;
+        hidePackets();
         environment.index().notWaiting(this);
         window.detach();
         try {
@@ -769,6 +832,7 @@ final class InventorySession implements MenuContext, InputHost {
     /// Pauses without letting anything reach the closing window, whose items the game hands back to the player.
     private void pause(boolean announce) {
         paused = true;
+        hidePackets();
         pauseAnnounced = announce;
         window.detach();
         window.clear();
@@ -887,7 +951,55 @@ final class InventorySession implements MenuContext, InputHost {
             }
             return false;
         }
+        if (shown) {
+            showPackets();
+        }
         return shown;
+    }
+
+    /// The window shows: a locked screen holds it open on the client, and the lower inventory draws over it.
+    private void showPackets() {
+        windowPackets.shown(this::closeHeld);
+        LowerInventory drawn = lower;
+        if (drawn != null) {
+            drawn.show(window.current().getTopInventory().getSize());
+        }
+    }
+
+    /// The window went away, or another screen's window replaces it.
+    private void hidePackets() {
+        windowPackets.hidden();
+        LowerInventory drawn = lower;
+        if (drawn != null) {
+            drawn.hide();
+        }
+    }
+
+    private void followLock() {
+        boolean locked;
+        try {
+            locked = lock.locksPlayer(viewer);
+        } catch (RuntimeException exception) {
+            scope.domain().report(exception);
+            locked = false;
+        }
+        windowPackets.locked(locked);
+    }
+
+    /// The client closed the window while the screen was locked, and PacketEvents undid it. **Network thread.**
+    private void closeHeld() {
+        scope.domain().execute(() -> {
+            if (isClosed() || !window.isShowing()) {
+                return;
+            }
+            // The lock may have opened since. Then the close the client asked for happens after all.
+            if (paused || relocking || !holds(CloseReason.PLAYER)) {
+                closeWindow(CloseReason.PLAYER);
+                return;
+            }
+            broadcast(new ScreenCloseBlockedEvent(viewer, CloseReason.PLAYER));
+            viewer.updateInventory();
+        });
     }
 
     private void followTitle() {
@@ -916,6 +1028,10 @@ final class InventorySession implements MenuContext, InputHost {
             return;
         }
 
+        if (!reopenWanted && windowPackets.retitle(window.current(), wantedTitle)) {
+            shownTitle = wantedTitle;
+            return;
+        }
         reopenWanted = false;
         shownTitle = wantedTitle;
         if (!reopenWindow() && !isClosed()) {
