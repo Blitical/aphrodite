@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.core.inventory;
 
 import dev.blitical.aphrodite.core.event.EventInterest;
+import dev.blitical.aphrodite.core.inventory.input.PendingInputs;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.reactive.Reactive;
 import java.util.Objects;
@@ -13,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 /// @param clock elapsed render ticks
 record SessionEnvironment(@NotNull Reactive reactive, @NotNull EventInterest interest, @NotNull PacketFeatures packets,
         @NotNull LongSupplier clock, @NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index,
-        @NotNull Logger logger) {
+        @NotNull PendingInputs inputs, @NotNull Logger logger) {
 
     SessionEnvironment {
         Objects.requireNonNull(reactive, "reactive");
@@ -22,6 +23,7 @@ record SessionEnvironment(@NotNull Reactive reactive, @NotNull EventInterest int
         Objects.requireNonNull(clock, "clock");
         Objects.requireNonNull(guard, "guard");
         Objects.requireNonNull(index, "index");
+        Objects.requireNonNull(inputs, "inputs");
         Objects.requireNonNull(logger, "logger");
     }
 }

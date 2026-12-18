@@ -4,6 +4,8 @@ import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.event.Dispatch;
 import dev.blitical.aphrodite.core.inventory.flow.CloseLock;
+import dev.blitical.aphrodite.core.inventory.input.InputHost;
+import dev.blitical.aphrodite.core.inventory.input.SessionTextInput;
 import dev.blitical.aphrodite.core.inventory.menu.MenuContext;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupport;
 import dev.blitical.aphrodite.core.inventory.menu.MenuSupports;
@@ -26,6 +28,7 @@ import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.ItemIds;
 import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
 import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
+import dev.blitical.aphrodite.inventory.input.TextInput;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.reactive.MutableSignal;
@@ -36,6 +39,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
@@ -65,7 +69,7 @@ import org.jetbrains.annotations.Nullable;
 /// - **A pushed screen pauses the one below**: its window closes, but its scope lives on until the player comes back
 ///   or the stack ends. See [SessionNavigator].
 /// - **A locked screen opens again** on the next tick when the player closes it. See [CloseLock].
-final class InventorySession implements MenuContext {
+final class InventorySession implements MenuContext, InputHost {
 
     private static final long RETIRE_WINDOW_TICKS = 100;
 
@@ -106,6 +110,8 @@ final class InventorySession implements MenuContext {
     private boolean relocking;
     private boolean handingOff;
     private boolean navigating;
+    private boolean steppingOut;
+    private boolean awaitingInput;
 
     private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull SessionEnvironment environment,
             @NotNull InventoryScreen screen, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
@@ -134,6 +140,7 @@ final class InventorySession implements MenuContext {
         this.liveSlots = new WindowSlot[size];
         this.controls = support.createControls(this);
         scope.provide(ScreenNavigator.KEY, navigator);
+        scope.provide(TextInput.KEY, new SessionTextInput(this, environment.inputs()));
     }
 
     /// Builds the session, runs the setup and opens the window, with nothing below it. **Viewer's thread only.**
@@ -332,14 +339,44 @@ final class InventorySession implements MenuContext {
     /// **Only the screen on top navigates**, one step at a time: a screen that paused, ended or is navigating already
     /// drops the action, so two pushes from one click open one screen.
     void navigate(@NotNull Runnable action) {
+        ask(action, () -> {
+        });
+    }
+
+    @Override
+    public void ask(@NotNull Runnable action, @NotNull Runnable refused) {
+        Objects.requireNonNull(action, "action");
+        Objects.requireNonNull(refused, "refused");
         if (paused || relocking || navigating || isClosed()) {
+            refused.run();
             return;
         }
         if (dispatching > 0 || !opened) {
-            scope.domain().executeLater(1, () -> navigateNow(action));
+            scope.domain().executeLater(1, () -> navigateNow(action, refused));
         } else {
-            navigateNow(action);
+            navigateNow(action, refused);
         }
+    }
+
+    @Override
+    public boolean pauseForInput() {
+        if (!window.isShowing()) {
+            return false;
+        }
+        steppingOut = true;
+        try {
+            viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+        } finally {
+            steppingOut = false;
+        }
+        awaitingInput = paused && !isClosed();
+        return awaitingInput;
+    }
+
+    @Override
+    public void resumeAfterInput() {
+        awaitingInput = false;
+        restore();
     }
 
     /// Runs `opening`, during which this screen's window closing for another one **pauses it quietly**.
@@ -502,12 +539,23 @@ final class InventorySession implements MenuContext {
         event.setCancelled(deniedBefore || click.cancelsVanilla());
     }
 
-    /// Cancels drags that touch the screen. Drags only inside the viewer's own inventory are left alone.
+    /// Cancels drags that touch the screen, and tells **each element they touch**. Drags only inside the viewer's own
+    /// inventory are left alone.
     void handleDrag(@NotNull InventoryDragEvent event) {
-        for (int rawSlot : event.getRawSlots()) {
-            if (window.windowSlot(event.getView(), rawSlot) >= 0) {
+        InventoryView view = event.getView();
+        Set<Integer> rawSlots = Set.copyOf(event.getRawSlots());
+        boolean touchesScreen = false;
+        for (int rawSlot : rawSlots) {
+            int windowSlot = window.windowSlot(view, rawSlot);
+            if (windowSlot < 0) {
+                continue;
+            }
+            if (!touchesScreen) {
+                touchesScreen = true;
                 event.setCancelled(true);
-                return;
+            }
+            if (!isClosed()) {
+                deliverDrag(event, rawSlots, rawSlot, windowSlot);
             }
         }
     }
@@ -532,6 +580,10 @@ final class InventorySession implements MenuContext {
             pause(!pausingSilently);
             return false;
         }
+        if (steppingOut && reason == CloseReason.PLUGIN) {
+            pause(true);
+            return false;
+        }
 
         CloseReason own = ownCloseReason;
         CloseReason actual = own != null ? own : reason;
@@ -552,14 +604,17 @@ final class InventorySession implements MenuContext {
         return true;
     }
 
-    /// Ends a locked screen waiting to open again when its viewer quits, so it still hears the close.
+    /// Ends a screen without a window when its viewer quits, so it still hears the close: a locked one waiting to
+    /// open again, or one waiting for typed text.
     ///
     /// @return whether it ended
     boolean endWaiting(@NotNull CloseReason reason) {
-        if (!relocking || isClosed()) {
+        if (!(relocking || awaitingInput) || isClosed()) {
             return false;
         }
         relocking = false;
+        awaitingInput = false;
+        paused = false;
         environment.index().notWaiting(this);
         finishClose(reason);
         return true;
@@ -594,6 +649,19 @@ final class InventorySession implements MenuContext {
         }
         event.getInventory().setResult(window.renderedResult());
         handleMenuEvent(event);
+    }
+
+    private void deliverDrag(@NotNull InventoryDragEvent event, @NotNull Set<Integer> rawSlots, int rawSlot,
+            int windowSlot) {
+        long id = ItemIds.read(event.getView().getItem(rawSlot));
+        Target target = id == ItemIds.NONE ? Target.slot(rawSlot) : Target.item(id);
+        RenderRecord record = id == ItemIds.NONE ? null : registry.find(id);
+        int cell = record != null && !record.isRetired() ? record.slot() : windowSlot;
+
+        Drag drag = new Drag(viewer, target, rawSlot, rawSlots, event.getType(), event.getNewItems().get(rawSlot),
+                event.getOldCursor());
+        Dispatch dispatch = new Dispatch(drag, null, viewer, target, false, liveSlot(cell));
+        dispatch(() -> canvas.dispatch(dispatch, cell));
     }
 
     /// Hands a Paper event about this window to the menu controls.
@@ -676,8 +744,9 @@ final class InventorySession implements MenuContext {
         broadcast(new ScreenPauseEvent(viewer));
     }
 
-    private void navigateNow(@NotNull Runnable action) {
+    private void navigateNow(@NotNull Runnable action, @NotNull Runnable refused) {
         if (!opened || paused || relocking || navigating || isClosed()) {
+            refused.run();
             return;
         }
         navigating = true;

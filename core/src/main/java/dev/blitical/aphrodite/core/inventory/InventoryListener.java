@@ -2,7 +2,10 @@ package dev.blitical.aphrodite.core.inventory;
 
 import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
+import dev.blitical.aphrodite.core.inventory.input.PendingInputs;
 import dev.blitical.aphrodite.event.lifecycle.CloseReason;
+import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.event.player.PlayerChangeBeaconEffectEvent;
 import io.papermc.paper.event.player.PlayerLecternPageChangeEvent;
 import io.papermc.paper.event.player.PlayerLoomPatternSelectEvent;
@@ -42,10 +45,25 @@ final class InventoryListener implements Listener {
 
     private final @NotNull ScreenGuard<InventorySession> guard;
     private final @NotNull SessionIndex index;
+    private final @NotNull PendingInputs inputs;
 
-    InventoryListener(@NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index) {
+    InventoryListener(@NotNull ScreenGuard<InventorySession> guard, @NotNull SessionIndex index,
+            @NotNull PendingInputs inputs) {
         this.guard = Objects.requireNonNull(guard, "guard");
         this.index = Objects.requireNonNull(index, "index");
+        this.inputs = Objects.requireNonNull(inputs, "inputs");
+    }
+
+    /// First, so no other plugin acts on a sign that only exists for the question.
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onSignAnswer(@NotNull UncheckedSignChangeEvent event) {
+        inputs.handleSign(event);
+    }
+
+    /// First, so the answer never reaches chat or other plugins.
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onChatAnswer(@NotNull AsyncChatEvent event) {
+        inputs.handleChat(event);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
