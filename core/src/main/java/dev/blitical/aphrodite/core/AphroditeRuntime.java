@@ -2,7 +2,10 @@ package dev.blitical.aphrodite.core;
 
 import dev.blitical.aphrodite.Aphrodite;
 import dev.blitical.aphrodite.AphroditeProvider;
+import dev.blitical.aphrodite.core.inventory.PaperEvents;
+import dev.blitical.aphrodite.core.inventory.PaperScreens;
 import dev.blitical.aphrodite.core.reactive.paper.PaperReactive;
+import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.ServicePriority;
 import org.jetbrains.annotations.NotNull;
@@ -14,25 +17,33 @@ import java.util.concurrent.atomic.AtomicBoolean;
 ///
 /// - Call [#start(Plugin)] in `onEnable` and [#close()] in `onDisable`.
 /// - The standalone Aphrodite plugin uses this exact class too.
+/// - Closing it **closes every open Aphrodite screen**. Screens that can't close right away keep having their clicks
+///   denied until they do, so no viewer is left with an unguarded screen.
 public final class AphroditeRuntime implements AutoCloseable {
 
     private final @NotNull Aphrodite aphrodite;
     private final @NotNull PaperReactive reactive;
+    private final @NotNull PaperScreens screens;
     private final @NotNull AtomicBoolean closed = new AtomicBoolean();
 
-    private AphroditeRuntime(@NotNull Aphrodite aphrodite, @NotNull PaperReactive reactive) {
+    private AphroditeRuntime(@NotNull Aphrodite aphrodite, @NotNull PaperReactive reactive,
+            @NotNull PaperScreens screens) {
         this.aphrodite = Objects.requireNonNull(aphrodite, "aphrodite");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
+        this.screens = Objects.requireNonNull(screens, "screens");
     }
 
     public static @NotNull AphroditeRuntime start(@NotNull Plugin host) {
         Objects.requireNonNull(host, "host");
         PaperReactive reactive = new PaperReactive(host);
-        Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive);
+        PaperScreens screens = new PaperScreens(host, reactive);
+        Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive,
+                new PaperEvents(reactive, screens), screens);
 
         AphroditeProvider.register(aphrodite);
         host.getServer().getServicesManager().register(Aphrodite.class, aphrodite, host, ServicePriority.Normal);
-        return new AphroditeRuntime(aphrodite, reactive);
+        host.getServer().getPluginManager().registerEvents(screens.listener(), host);
+        return new AphroditeRuntime(aphrodite, reactive, screens);
     }
 
     public @NotNull Aphrodite aphrodite() {
@@ -45,6 +56,8 @@ public final class AphroditeRuntime implements AutoCloseable {
             return;
         }
 
+        // The listener keeps denying clicks on screens that couldn't close yet, so it leaves only after the last one.
+        screens.shutdown(() -> HandlerList.unregisterAll(screens.listener()));
         aphrodite.host().getServer().getServicesManager().unregister(Aphrodite.class, aphrodite);
         AphroditeProvider.unregister(aphrodite);
         reactive.close();

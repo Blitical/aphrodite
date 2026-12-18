@@ -1,0 +1,123 @@
+package dev.blitical.aphrodite.core.inventory;
+
+import dev.blitical.aphrodite.inventory.InventoryScreen;
+import dev.blitical.aphrodite.inventory.Screens;
+import dev.blitical.aphrodite.reactive.Domain;
+import dev.blitical.aphrodite.reactive.Reactive;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import java.util.Objects;
+import java.util.function.LongSupplier;
+import java.util.logging.Level;
+import org.bukkit.entity.Player;
+import org.bukkit.event.Listener;
+import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.NotNull;
+
+/// Opens inventory screens on each viewer's own thread and **guards them until they are really closed**.
+///
+/// Render ticks are elapsed 50 ms units of wall-clock time. That works the same on Paper and Folia, but **drifts from
+/// real server ticks under lag**.
+public final class PaperScreens implements Screens {
+
+    private static final long NANOS_PER_TICK = 50_000_000L;
+    private static final @NotNull LongSupplier WALL_CLOCK_TICKS = () -> System.nanoTime() / NANOS_PER_TICK;
+
+    private final @NotNull Plugin host;
+    private final @NotNull Reactive reactive;
+    private final @NotNull ScreenGuard<InventorySession> guard = new ScreenGuard<>();
+    private final @NotNull SessionIndex index = new SessionIndex();
+    private final @NotNull Listener listener = new InventoryListener(guard, index);
+
+    public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive) {
+        this.host = Objects.requireNonNull(host, "host");
+        this.reactive = Objects.requireNonNull(reactive, "reactive");
+    }
+
+    /// The listener that routes inventory events. Register it once with the host plugin.
+    public @NotNull Listener listener() {
+        return listener;
+    }
+
+    @NotNull SessionIndex index() {
+        return index;
+    }
+
+    /// @throws IllegalStateException if Aphrodite is shutting down
+    @Override
+    public void open(@NotNull InventoryScreen screen, @NotNull Player viewer) {
+        Objects.requireNonNull(screen, "screen");
+        Objects.requireNonNull(viewer, "viewer");
+        if (guard.isShuttingDown()) {
+            throw new IllegalStateException("Aphrodite is shutting down and no longer opens screens");
+        }
+
+        Domain domain = reactive.domain(viewer);
+        if (domain.isOwnerThread() && !isHandlingEvent(viewer)) {
+            InventorySession.open(reactive, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+            return;
+        }
+
+        // Opening a window while the game handles an event of the current one is unsafe, so that waits a tick.
+        Runnable opening = () -> {
+            try {
+                InventorySession.open(reactive, screen, viewer, WALL_CLOCK_TICKS, guard, index);
+            } catch (RuntimeException exception) {
+                host.getLogger().log(Level.SEVERE, "Could not open a screen for " + viewer.getName(), exception);
+            }
+        };
+        if (domain.isOwnerThread()) {
+            domain.executeLater(1, opening);
+        } else {
+            domain.execute(opening);
+        }
+    }
+
+    private boolean isHandlingEvent(@NotNull Player viewer) {
+        InventorySession current = index.find(viewer);
+        return current != null && current.isHandlingEvent();
+    }
+
+    /// Closes every open screen, and runs `allClosed` once **every one of them is really closed**.
+    ///
+    /// Until then the listener must stay registered: screens still open are denied every click.
+    ///
+    /// - Each window is **emptied before it closes**, so nothing rendered is handed to the player, even when the
+    ///   close listener no longer runs because the host is already disabled.
+    /// - **Host still enabled** (a shaded plugin closing its runtime while running): each screen is closed on its
+    ///   viewer's own scheduler. A viewer removed first counts as closed.
+    /// - **Host already disabled:** schedulers refuse tasks, so a screen is closed directly when this thread owns its
+    ///   viewer, which is always true on Paper. On Folia other viewers are skipped and logged, and their screens stay
+    ///   guarded. Close the runtime before the host is disabled, if you can, to avoid that.
+    public void shutdown(@NotNull Runnable allClosed) {
+        guard.shutdown(this::close, (session, exception) -> host.getLogger().log(Level.WARNING,
+                "Could not close the screen of " + session.viewer().getName(), exception), allClosed);
+    }
+
+    private void close(@NotNull InventorySession session) {
+        Player viewer = session.viewer();
+        if (host.isEnabled()) {
+            ScheduledTask task = viewer.getScheduler().run(host, ignored -> closeNow(session), () -> release(session));
+            if (task == null) {
+                release(session);
+            }
+        } else if (host.getServer().isOwnedByCurrentRegion(viewer)) {
+            closeNow(session);
+        } else {
+            host.getLogger().warning("Could not close the screen of " + viewer.getName()
+                    + " during shutdown: its region is not owned by this thread");
+        }
+    }
+
+    private void closeNow(@NotNull InventorySession session) {
+        try {
+            session.shutDown();
+        } finally {
+            release(session);
+        }
+    }
+
+    private void release(@NotNull InventorySession session) {
+        index.remove(session);
+        guard.release(session);
+    }
+}
