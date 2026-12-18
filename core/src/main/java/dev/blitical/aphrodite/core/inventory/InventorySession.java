@@ -12,6 +12,7 @@ import dev.blitical.aphrodite.core.packet.PacketHooks;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
 import dev.blitical.aphrodite.core.render.RenderRecord;
 import dev.blitical.aphrodite.core.render.RenderRegistry;
+import dev.blitical.aphrodite.event.CloseReason;
 import dev.blitical.aphrodite.event.ScreenCloseEvent;
 import dev.blitical.aphrodite.event.Target;
 import dev.blitical.aphrodite.inventory.ClickArea;
@@ -34,6 +35,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.inventory.InventoryView;
@@ -75,6 +77,7 @@ final class InventorySession implements MenuContext {
     private boolean opened;
     private boolean closing;
     private boolean closeScheduled;
+    private @Nullable CloseReason ownCloseReason;
     private boolean reopenWanted;
     private boolean reopenScheduled;
 
@@ -303,7 +306,7 @@ final class InventorySession implements MenuContext {
     /// Tells the screen it is closing, empties the window so it gives nothing back, then closes the scope.
     ///
     /// A session whose scope already ended, like during shutdown, still empties its window.
-    void handleClose() {
+    void handleClose(@NotNull CloseReason reason) {
         if (isReopening()) {
             return;
         }
@@ -311,7 +314,8 @@ final class InventorySession implements MenuContext {
             window.clear();
             return;
         }
-        finishClose();
+        CloseReason own = ownCloseReason;
+        finishClose(own != null && reason == CloseReason.PLUGIN ? own : reason);
     }
 
     /// Empties and closes the window if the viewer still looks at it, then ends the session. **For shutdown**, where
@@ -319,10 +323,10 @@ final class InventorySession implements MenuContext {
     void shutDown() {
         if (window.isShowing()) {
             window.clear();
-            viewer.closeInventory();
+            closeWindow(CloseReason.SHUTDOWN);
         }
         if (!closing && !isClosed()) {
-            finishClose();
+            finishClose(CloseReason.SHUTDOWN);
         }
         window.clear();
     }
@@ -374,10 +378,10 @@ final class InventorySession implements MenuContext {
         }
     }
 
-    private void finishClose() {
+    private void finishClose(@NotNull CloseReason reason) {
         closing = true;
         try {
-            dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseEvent(viewer), viewer)));
+            dispatch(() -> canvas.broadcast(Dispatch.direct(new ScreenCloseEvent(viewer, reason), viewer)));
         } finally {
             try {
                 window.clear();
@@ -400,7 +404,17 @@ final class InventorySession implements MenuContext {
     private void closeNow() {
         closeScheduled = false;
         if (!isClosed() && !closing && window.isShowing()) {
-            viewer.closeInventory();
+            closeWindow(CloseReason.SCREEN);
+        }
+    }
+
+    /// Closes the window, so the close event Paper fires for it carries `reason`.
+    private void closeWindow(@NotNull CloseReason reason) {
+        ownCloseReason = reason;
+        try {
+            viewer.closeInventory(InventoryCloseEvent.Reason.PLUGIN);
+        } finally {
+            ownCloseReason = null;
         }
     }
 
@@ -434,7 +448,7 @@ final class InventorySession implements MenuContext {
         shownTitle = wantedTitle;
         if (!window.reopen(shownTitle)) {
             // Another plugin refused the new window. Paper already closed the old one, so the screen closes too.
-            finishClose();
+            finishClose(CloseReason.PLUGIN);
         }
     }
 
