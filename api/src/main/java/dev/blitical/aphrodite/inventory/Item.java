@@ -1,19 +1,24 @@
 package dev.blitical.aphrodite.inventory;
 
+import dev.blitical.aphrodite.element.Await;
 import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.element.Modifier;
 import dev.blitical.aphrodite.event.EventHandler;
 import dev.blitical.aphrodite.event.Propagation;
+import dev.blitical.aphrodite.layout.reveal.Reveal;
 import dev.blitical.aphrodite.reactive.MutableSignal;
+import dev.blitical.aphrodite.reactive.Resource;
 import dev.blitical.aphrodite.reactive.Signal;
 import dev.blitical.aphrodite.reactive.time.Flash;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
@@ -40,6 +45,43 @@ public final class Item {
     public static @NotNull Element<ItemCell> of(@NotNull Signal<ItemStack> item) {
         Objects.requireNonNull(item, "item");
         return context -> context.computed(() -> ItemCell.item(item.get()));
+    }
+
+    /// An element that shows `loading` until `resource` is ready, then the element `ready` makes for the value.
+    ///
+    /// - `failed` makes the element shown if loading fails.
+    /// - Each of them is a real element, with its own state and clicks, so a loading spinner can animate.
+    ///
+    /// ```java
+    /// Signal<Resource<Profile>> profile = ui.resource(() -> database.loadProfile(playerId));
+    /// ui.slot(13, Item.await(profile, Item.of(hourglass), loaded -> Item.of(card(loaded)),
+    ///         error -> Item.of(barrier)), 1);
+    /// ```
+    ///
+    /// @see Await
+    public static <T> @NotNull Element<ItemCell> await(@NotNull Signal<Resource<T>> resource,
+            @NotNull Element<ItemCell> loading, @NotNull Function<? super T, ? extends Element<ItemCell>> ready,
+            @NotNull Function<? super Throwable, ? extends Element<ItemCell>> failed) {
+        return Await.of(resource, loading, ready, failed);
+    }
+
+    /// Like [#await(Signal, Element, Function, Function)], loading with `loader` **each time the element appears**,
+    /// for example on every page of a list.
+    public static <T> @NotNull Element<ItemCell> await(@NotNull Supplier<CompletableFuture<T>> loader,
+            @NotNull Element<ItemCell> loading, @NotNull Function<? super T, ? extends Element<ItemCell>> ready,
+            @NotNull Function<? super Throwable, ? extends Element<ItemCell>> failed) {
+        return Await.load(loader, loading, ready, failed);
+    }
+
+    /// A [Reveal] showing one wave every `ticks` ticks, where covered cells **swallow clicks**.
+    ///
+    /// ```java
+    /// ui.pane(shop.reveal(Item.reveal(2).order(RevealOrder.columns())), Position.ORIGIN, Area.of(9, 5));
+    /// ```
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    public static @NotNull Reveal<ItemCell> reveal(long ticks) {
+        return Reveal.<ItemCell>every(ticks).guard(InventoryClick.class);
     }
 
     /// A modifier that runs `action` when the element it wraps is clicked, then **consumes the click**.
