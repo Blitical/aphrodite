@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
@@ -52,6 +53,26 @@ public final class Item {
     public static @NotNull Modifier<ItemCell> onClick(@NotNull Consumer<? super InventoryClick> action) {
         Objects.requireNonNull(action, "action");
         return Modifier.on(InventoryClick.class, click -> {
+            action.accept(click);
+            return Propagation.CONSUME;
+        });
+    }
+
+    /// Like [#onClick(Consumer)], only for the clicks `filter` accepts. **Other clicks travel on** to the layers below.
+    ///
+    /// ```java
+    /// Item.of(sword).with(Item.onClick(Clicks.right(), click -> inspect(sword)));
+    /// ```
+    ///
+    /// @see dev.blitical.aphrodite.inventory.click.Clicks
+    public static @NotNull Modifier<ItemCell> onClick(@NotNull Predicate<? super InventoryClick> filter,
+            @NotNull Consumer<? super InventoryClick> action) {
+        Objects.requireNonNull(filter, "filter");
+        Objects.requireNonNull(action, "action");
+        return Modifier.on(InventoryClick.class, click -> {
+            if (!filter.test(click)) {
+                return Propagation.PASS;
+            }
             action.accept(click);
             return Propagation.CONSUME;
         });
