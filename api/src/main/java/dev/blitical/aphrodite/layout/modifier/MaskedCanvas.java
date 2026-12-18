@@ -90,35 +90,4 @@ final class MaskedCanvas<C> extends ForwardingCanvas<C> {
             return pane.size();
         }
     }
-
-    /// Keeps the layer's position signal in step with the layer.
-    private record TrackedHandle(@NotNull LayerHandle handle, @NotNull MutableSignal<Position> at)
-            implements LayerHandle {
-
-        @Override
-        public void moveTo(int x, int y) {
-            at.set(Position.of(x, y));
-            handle.moveTo(x, y);
-        }
-
-        @Override
-        public void z(int z) {
-            handle.z(z);
-        }
-
-        @Override
-        public void visible(boolean visible) {
-            handle.visible(visible);
-        }
-
-        @Override
-        public void visibleWhen(@NotNull Signal<Boolean> visible) {
-            handle.visibleWhen(visible);
-        }
-
-        @Override
-        public void remove() {
-            handle.remove();
-        }
-    }
 }

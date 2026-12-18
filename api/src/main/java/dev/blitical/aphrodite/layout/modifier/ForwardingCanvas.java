@@ -173,4 +173,35 @@ abstract class ForwardingCanvas<C> implements Canvas<C> {
     public boolean isClosed() {
         return delegate.isClosed();
     }
+
+    /// Keeps the layer's position signal in step with the layer.
+    protected record TrackedHandle(@NotNull LayerHandle handle, @NotNull MutableSignal<Position> at)
+            implements LayerHandle {
+
+        @Override
+        public void moveTo(int x, int y) {
+            at.set(Position.of(x, y));
+            handle.moveTo(x, y);
+        }
+
+        @Override
+        public void z(int z) {
+            handle.z(z);
+        }
+
+        @Override
+        public void visible(boolean visible) {
+            handle.visible(visible);
+        }
+
+        @Override
+        public void visibleWhen(@NotNull Signal<Boolean> visible) {
+            handle.visibleWhen(visible);
+        }
+
+        @Override
+        public void remove() {
+            handle.remove();
+        }
+    }
 }

@@ -4,6 +4,7 @@ import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.element.Modifier;
 import dev.blitical.aphrodite.event.EventHandler;
 import dev.blitical.aphrodite.layout.modifier.PaneModifiers;
+import dev.blitical.aphrodite.layout.reveal.Reveal;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
 import org.jetbrains.annotations.NotNull;
@@ -119,6 +120,11 @@ public interface Pane<C> {
     /// ```
     default @NotNull Pane<C> each(@NotNull Modifier<C> modifier) {
         return with(PaneModifiers.each(modifier));
+    }
+
+    /// Uncovers this pane **one wave of cells at a time** each time it is placed, as `reveal` describes.
+    default @NotNull Pane<C> reveal(@NotNull Reveal<C> reveal) {
+        return with(PaneModifiers.reveal(reveal));
     }
 
     /// Subscribes `handler` to events of `type` for the whole pane.

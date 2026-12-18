@@ -13,6 +13,7 @@ import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.PaneModifier;
 import dev.blitical.aphrodite.layout.Position;
 import dev.blitical.aphrodite.layout.Rotation;
+import dev.blitical.aphrodite.layout.reveal.Reveal;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -80,6 +81,12 @@ public final class PaneModifiers {
         Objects.requireNonNull(mask, "mask");
         Signal<Position> origin = Signal.constant(Position.ORIGIN);
         return pane -> MaskedCanvas.mask(pane, mask, origin, origin);
+    }
+
+    /// Uncovers the pane **one wave of cells at a time** each time it is placed, as `reveal` describes.
+    public static <C> @NotNull PaneModifier<C> reveal(@NotNull Reveal<C> reveal) {
+        Objects.requireNonNull(reveal, "reveal");
+        return pane -> RevealCanvas.reveal(pane, reveal);
     }
 
     /// Leaves `cells` empty cells on every side.
