@@ -127,8 +127,10 @@ final class InventorySession implements MenuContext {
                 scope.effect(() -> session.commit(committedSlot));
             }
 
+            index.opening(session);
             viewer.openInventory(session.window.current());
             if (!session.window.isShowing()) {
+                index.remove(session);
                 session.window.clear();
                 scope.close();
                 return;

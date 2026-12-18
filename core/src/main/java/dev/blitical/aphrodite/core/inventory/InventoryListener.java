@@ -96,7 +96,8 @@ final class InventoryListener implements Listener {
         }
     }
 
-    @EventHandler
+    /// Last, so the screen's own close handlers and other plugins still find the screen open.
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onClose(@NotNull InventoryCloseEvent event) {
         if (index.find(event.getPlayer(), event.getView()) instanceof InventorySession session
                 && !session.isReopening()) {

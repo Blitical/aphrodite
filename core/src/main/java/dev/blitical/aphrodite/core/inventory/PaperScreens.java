@@ -14,6 +14,7 @@ import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryEvent;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -85,7 +86,9 @@ public final class PaperScreens implements Screens, ScreenRouter {
             @Nullable Object channel) {
         Domain domain = reactive.domain(viewer);
         if (domain.isOwnerThread()) {
-            InventorySession session = index.find(viewer);
+            // A window event names its own window, which isn't the open one yet while it opens.
+            InventorySession session = event instanceof InventoryEvent windowEvent
+                    ? index.find(viewer, windowEvent.getView()) : index.find(viewer);
             if (session != null) {
                 session.deliver(event, target, channel, false);
             }
