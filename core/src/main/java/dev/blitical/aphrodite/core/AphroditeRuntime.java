@@ -3,9 +3,10 @@ package dev.blitical.aphrodite.core;
 import dev.blitical.aphrodite.Aphrodite;
 import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.core.event.bridge.EventHub;
+import dev.blitical.aphrodite.core.flow.CloseLock;
+import dev.blitical.aphrodite.core.flow.ScreenStarters;
 import dev.blitical.aphrodite.core.hotbar.PaperHotbars;
 import dev.blitical.aphrodite.core.inventory.PaperScreens;
-import dev.blitical.aphrodite.core.inventory.flow.CloseLock;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.core.platform.BootBanner;
 import dev.blitical.aphrodite.core.platform.PacketEventsProbe;
@@ -54,7 +55,8 @@ public final class AphroditeRuntime implements AutoCloseable {
         EventHub events = new EventHub(host);
         PacketEventsProbe packetEvents = new PacketEventsProbe(host);
         PacketFeatures packets = new PacketFeatures(host, packetEvents);
-        PaperScreens screens = new PaperScreens(host, reactive, events, packets);
+        ScreenStarters starters = new ScreenStarters();
+        PaperScreens screens = new PaperScreens(host, reactive, events, packets, starters);
         PaperHotbars hotbars = new PaperHotbars(host, reactive, packets, screens.mapIds());
         events.routeTo(screens);
         Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive, events, screens,

@@ -1,7 +1,7 @@
 package dev.blitical.aphrodite.inventory;
 
 import dev.blitical.aphrodite.element.Element;
-import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
+import dev.blitical.aphrodite.flow.ScreenNavigator;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import dev.blitical.aphrodite.layout.Canvas;
@@ -95,7 +95,7 @@ public interface InventoryCanvas extends Canvas<ItemCell>, ScreenNavigator {
     /// - Leaving the server, dying, teleporting and shutting down always close it.
     /// - Players with the `aphrodite.bypass.lock` permission can always close it.
     /// - Calling it again replaces the previous signal. It starts as the screen's
-    ///   [options](dev.blitical.aphrodite.inventory.flow.ScreenOptions#closable()) say.
+    ///   [options](dev.blitical.aphrodite.flow.ScreenOptions#closable()) say.
     ///
     /// ```java
     /// ui.closable(ui.computed(() -> accepted.get()));

@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite.core.inventory;
 
+import dev.blitical.aphrodite.Screen;
 import dev.blitical.aphrodite.core.canvas.CanvasContext;
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.reactive.ForwardingScope;
@@ -8,7 +9,6 @@ import dev.blitical.aphrodite.element.RenderContext;
 import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.inventory.InventoryCanvas;
-import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
@@ -110,18 +110,18 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     }
 
     @Override
-    public void push(@NotNull InventoryScreen screen) {
+    public void push(@NotNull Screen screen) {
         session.navigator().push(screen);
     }
 
     @Override
-    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type,
+    public <R> void push(@NotNull Screen screen, @NotNull Class<R> type,
             @NotNull Consumer<? super R> onResult) {
         session.navigator().push(screen, type, onResult);
     }
 
     @Override
-    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type, @NotNull Scope owner,
+    public <R> void push(@NotNull Screen screen, @NotNull Class<R> type, @NotNull Scope owner,
             @NotNull Consumer<? super R> onResult, @NotNull Runnable onRefused) {
         session.navigator().push(screen, type, owner, onResult, onRefused);
     }
@@ -137,7 +137,7 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     }
 
     @Override
-    public void replace(@NotNull InventoryScreen screen) {
+    public void replace(@NotNull Screen screen) {
         session.navigator().replace(screen);
     }
 

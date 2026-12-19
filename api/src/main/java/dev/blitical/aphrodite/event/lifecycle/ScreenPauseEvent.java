@@ -8,7 +8,7 @@ import org.jetbrains.annotations.NotNull;
 /// Sent to a screen when **another screen is pushed over it**. It stays alive until the player comes back.
 ///
 /// By default its signals keep running while it waits. A screen built with
-/// [dev.blitical.aphrodite.inventory.flow.ScreenOptions#freezeWhilePaused()] holds its effects back instead.
+/// [dev.blitical.aphrodite.flow.ScreenOptions#freezeWhilePaused()] holds its effects back instead.
 public record ScreenPauseEvent(@NotNull Player viewer) implements ViewerEvent {
 
     public ScreenPauseEvent {

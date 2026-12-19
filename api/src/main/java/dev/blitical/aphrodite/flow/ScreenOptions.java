@@ -1,4 +1,4 @@
-package dev.blitical.aphrodite.inventory.flow;
+package dev.blitical.aphrodite.flow;
 
 import org.jetbrains.annotations.NotNull;
 

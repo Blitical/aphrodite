@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.inventory;
 
 import dev.blitical.aphrodite.core.event.EventInterest;
 import dev.blitical.aphrodite.core.event.ScreenRouter;
+import dev.blitical.aphrodite.core.flow.ScreenStarters;
 import dev.blitical.aphrodite.core.inventory.input.PendingInputs;
 import dev.blitical.aphrodite.core.inventory.window.MapIds;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
@@ -41,14 +42,17 @@ public final class PaperScreens implements Screens, ScreenRouter {
     private final @NotNull Listener listener;
     private final @NotNull SessionEnvironment environment;
 
+    /// Registers how inventory screens open on a stack with `starters`.
     public PaperScreens(@NotNull Plugin host, @NotNull Reactive reactive, @NotNull EventInterest interest,
-            @NotNull PacketFeatures packets) {
+            @NotNull PacketFeatures packets, @NotNull ScreenStarters starters) {
         this.host = Objects.requireNonNull(host, "host");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
         this.inputs = new PendingInputs(host);
         this.listener = new InventoryListener(guard, index, inputs, mapIds);
         this.environment = new SessionEnvironment(reactive, interest, packets, WALL_CLOCK_TICKS, guard, index,
-                inputs, mapIds, host.getLogger());
+                inputs, mapIds, starters, host.getLogger());
+        starters.register(InventoryScreen.class, (screen, viewer, parent, resultSink, displaced, announce) ->
+                InventorySession.open(environment, screen, viewer, parent, resultSink, displaced, announce));
     }
 
     /// The map ids each player's screens share, hotbars included.

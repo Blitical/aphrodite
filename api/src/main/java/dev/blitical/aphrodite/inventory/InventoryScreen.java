@@ -2,7 +2,7 @@ package dev.blitical.aphrodite.inventory;
 
 import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.Screen;
-import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
+import dev.blitical.aphrodite.flow.ScreenOptions;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
 import java.util.Objects;

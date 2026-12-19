@@ -1,7 +1,7 @@
-package dev.blitical.aphrodite.core.inventory.flow;
+package dev.blitical.aphrodite.core.flow;
 
 import dev.blitical.aphrodite.event.lifecycle.CloseReason;
-import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
+import dev.blitical.aphrodite.flow.ScreenOptions;
 import dev.blitical.aphrodite.reactive.MutableSignal;
 import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;

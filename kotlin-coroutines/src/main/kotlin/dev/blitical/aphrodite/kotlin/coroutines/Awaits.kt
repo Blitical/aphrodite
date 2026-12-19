@@ -1,12 +1,12 @@
 package dev.blitical.aphrodite.kotlin.coroutines
 
+import dev.blitical.aphrodite.Screen
 import dev.blitical.aphrodite.element.RenderContext
 import dev.blitical.aphrodite.event.EventHandler
 import dev.blitical.aphrodite.event.Propagation
 import dev.blitical.aphrodite.event.lifecycle.ScreenResumeEvent
-import dev.blitical.aphrodite.inventory.InventoryCanvas
+import dev.blitical.aphrodite.flow.ScreenNavigator
 import dev.blitical.aphrodite.inventory.InventoryClick
-import dev.blitical.aphrodite.inventory.InventoryScreen
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -45,7 +45,8 @@ public suspend inline fun RenderContext.awaitClick(
 ): InventoryClick = awaitEvent<InventoryClick>(accepts)
 
 /**
- * Pushes `screen` on top of this one, and waits until it **finishes with a result of type `R`**.
+ * Pushes `screen` on top of the screen this render belongs to, and waits until it **finishes with a result of type
+ * `R`**.
  *
  * - **Ends with null** if the pushed screen goes back without a result, if this screen was busy navigating, or if
  *   another plugin refused the pushed screen.
@@ -55,11 +56,11 @@ public suspend inline fun RenderContext.awaitClick(
  *
  * @return the result, or null if there was none
  */
-public suspend inline fun <reified R : Any> InventoryCanvas.awaitResult(screen: InventoryScreen): R? =
+public suspend inline fun <reified R : Any> RenderContext.awaitResult(screen: Screen): R? =
     awaitResult(screen, R::class.java)
 
 @PublishedApi
-internal suspend fun <R : Any> InventoryCanvas.awaitResult(screen: InventoryScreen, type: Class<R>): R? =
+internal suspend fun <R : Any> RenderContext.awaitResult(screen: Screen, type: Class<R>): R? =
     suspendCancellableCoroutine { continuation ->
         val wait = Wait<R?>(branch(), continuation)
         // The result arrives before this screen resumes, so resuming without one means there was none.
@@ -68,7 +69,8 @@ internal suspend fun <R : Any> InventoryCanvas.awaitResult(screen: InventoryScre
             Propagation.PASS
         })
         try {
-            push(screen, type, wait.branch, { result -> wait.settle(result) }, { wait.settle(null) })
+            ScreenNavigator.of(this).push(screen, type, wait.branch, { result -> wait.settle(result) },
+                { wait.settle(null) })
         } catch (failure: RuntimeException) {
             wait.abandon()
             throw failure

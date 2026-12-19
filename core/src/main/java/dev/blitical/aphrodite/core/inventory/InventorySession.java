@@ -3,7 +3,9 @@ package dev.blitical.aphrodite.core.inventory;
 import com.destroystokyo.paper.event.inventory.PrepareResultEvent;
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.event.Dispatch;
-import dev.blitical.aphrodite.core.inventory.flow.CloseLock;
+import dev.blitical.aphrodite.core.flow.CloseLock;
+import dev.blitical.aphrodite.core.flow.StackNavigator;
+import dev.blitical.aphrodite.core.flow.StackedScreen;
 import dev.blitical.aphrodite.core.inventory.input.InputHost;
 import dev.blitical.aphrodite.core.inventory.input.SessionTextInput;
 import dev.blitical.aphrodite.core.inventory.menu.MenuContext;
@@ -25,14 +27,14 @@ import dev.blitical.aphrodite.event.lifecycle.ScreenCloseBlockedEvent;
 import dev.blitical.aphrodite.event.lifecycle.ScreenCloseEvent;
 import dev.blitical.aphrodite.event.lifecycle.ScreenPauseEvent;
 import dev.blitical.aphrodite.event.lifecycle.ScreenResumeEvent;
+import dev.blitical.aphrodite.flow.ScreenNavigator;
+import dev.blitical.aphrodite.flow.ScreenOptions;
 import dev.blitical.aphrodite.inventory.ClickArea;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.ItemIds;
 import dev.blitical.aphrodite.inventory.click.RecipeBookClick;
 import dev.blitical.aphrodite.inventory.display.ClientDisplay;
-import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
-import dev.blitical.aphrodite.inventory.flow.ScreenOptions;
 import dev.blitical.aphrodite.inventory.input.TextInput;
 import dev.blitical.aphrodite.inventory.menu.MenuControls;
 import dev.blitical.aphrodite.inventory.menu.MenuKind;
@@ -73,9 +75,9 @@ import org.jetbrains.annotations.Nullable;
 ///   window is unsafe. Elsewhere they happen right away.
 /// - Every method runs on the viewer's own thread, where Paper and Folia deliver inventory events.
 /// - **A pushed screen pauses the one below**: its window closes, but its scope lives on until the player comes back
-///   or the stack ends. See [SessionNavigator].
+///   or the stack ends. See [StackNavigator].
 /// - **A locked screen opens again** on the next tick when the player closes it. See [CloseLock].
-final class InventorySession implements MenuContext, InputHost {
+final class InventorySession implements StackedScreen, MenuContext, InputHost {
 
     private static final long RETIRE_WINDOW_TICKS = 100;
 
@@ -83,12 +85,12 @@ final class InventorySession implements MenuContext, InputHost {
     private final @NotNull SessionEnvironment environment;
     private final @NotNull Scope scope;
     private final @Nullable PauseGate gate;
-    private final @Nullable InventorySession parent;
+    private final @Nullable StackedScreen parent;
     private final @Nullable Consumer<Object> resultSink;
     private final int depth;
     private final @NotNull ScreenOptions options;
     private final @NotNull CloseLock lock;
-    private final @NotNull SessionNavigator navigator;
+    private final @NotNull StackNavigator navigator;
     private final @NotNull MenuKind<?> kind;
     private final @NotNull CanvasSession<ItemCell> canvas;
     private final @NotNull RenderRegistry registry;
@@ -122,7 +124,7 @@ final class InventorySession implements MenuContext, InputHost {
     private @Nullable LowerInventory lower;
 
     private InventorySession(@NotNull Player viewer, @NotNull Scope scope, @NotNull SessionEnvironment environment,
-            @NotNull InventoryScreen screen, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink) {
+            @NotNull InventoryScreen screen, @Nullable StackedScreen parent, @Nullable Consumer<Object> resultSink) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
         this.environment = Objects.requireNonNull(environment, "environment");
         this.packets = environment.packets();
@@ -130,10 +132,10 @@ final class InventorySession implements MenuContext, InputHost {
         this.gate = scope instanceof ReactiveScope reactiveScope ? reactiveScope.gate() : null;
         this.parent = parent;
         this.resultSink = resultSink;
-        this.depth = parent == null ? 0 : parent.depth + 1;
+        this.depth = parent == null ? 0 : parent.depth() + 1;
         this.options = screen.options();
         this.lock = new CloseLock(scope, options);
-        this.navigator = new SessionNavigator(this);
+        this.navigator = new StackNavigator(this, environment.starters());
         this.kind = screen.kind();
         this.size = kind.size();
         this.shownTitle = screen.title();
@@ -169,13 +171,13 @@ final class InventorySession implements MenuContext, InputHost {
     ///   fails after that, it shows again.
     ///
     /// @param parent     the screen below this one, or null
-    /// @param resultSink takes what this screen [finishes](SessionNavigator#finish(Object)) with, or null
+    /// @param resultSink takes what this screen [finishes](StackNavigator#finish(Object)) with, or null
     /// @param displaced  the screen whose window this one replaces, or null
     /// @param announce   whether `displaced` hears that it paused, and freezes if it asked to
     /// @return whether the window opened
     static boolean open(@NotNull SessionEnvironment environment, @NotNull InventoryScreen screen,
-            @NotNull Player viewer, @Nullable InventorySession parent, @Nullable Consumer<Object> resultSink,
-            @Nullable InventorySession displaced, boolean announce) {
+            @NotNull Player viewer, @Nullable StackedScreen parent, @Nullable Consumer<Object> resultSink,
+            @Nullable StackedScreen displaced, boolean announce) {
         Reactive reactive = environment.reactive();
         ScreenGuard<InventorySession> guard = environment.guard();
         SessionIndex index = environment.index();
@@ -204,18 +206,11 @@ final class InventorySession implements MenuContext, InputHost {
             }
 
             index.opening(session);
-            if (displaced != null) {
-                displaced.pausing = true;
-                displaced.pausingSilently = !announce;
-            }
             session.windowPackets.opening(session.window.current(), session::closeHeld);
-            try {
-                viewer.openInventory(session.window.current());
-            } finally {
-                if (displaced != null) {
-                    displaced.pausing = false;
-                    displaced.pausingSilently = false;
-                }
+            if (displaced == null) {
+                session.showWindow();
+            } else {
+                displaced.giveWay(announce, session::showWindow);
             }
             if (!session.window.isShowing()) {
                 session.windowPackets.hidden();
@@ -245,6 +240,11 @@ final class InventorySession implements MenuContext, InputHost {
     @Override
     public @NotNull Scope scope() {
         return scope;
+    }
+
+    private boolean showWindow() {
+        viewer.openInventory(window.current());
+        return window.isShowing();
     }
 
     @Override
@@ -319,33 +319,27 @@ final class InventorySession implements MenuContext, InputHost {
         return environment;
     }
 
-    @NotNull SessionNavigator navigator() {
+    @NotNull ScreenNavigator navigator() {
         return navigator;
     }
 
-    @Nullable InventorySession parent() {
+    @Override
+    public @Nullable StackedScreen parent() {
         return parent;
     }
 
-    /// The nearest screen below this one that hasn't ended, or null. A paused screen can end on its own, like
-    /// through [#closeWhen(Signal)], so the stack skips it.
-    @Nullable InventorySession openBelow() {
-        InventorySession below = parent;
-        while (below != null && below.isClosed()) {
-            below = below.parent;
-        }
-        return below;
-    }
-
-    @Nullable Consumer<Object> resultSink() {
+    @Override
+    public @Nullable Consumer<Object> resultSink() {
         return resultSink;
     }
 
-    int depth() {
+    @Override
+    public int depth() {
         return depth;
     }
 
-    boolean isClosed() {
+    @Override
+    public boolean isClosed() {
         return scope.isClosed() || closing;
     }
 
@@ -359,16 +353,6 @@ final class InventorySession implements MenuContext, InputHost {
             if (condition.get()) {
                 scope.untracked(this::close);
             }
-        });
-    }
-
-    /// Runs a navigation `action` now, or on the next tick inside an event of this window, where changing windows is
-    /// unsafe.
-    ///
-    /// **Only the screen on top navigates**, one step at a time: a screen that paused, ended or is navigating already
-    /// drops the action, so two pushes from one click open one screen.
-    void navigate(@NotNull Runnable action) {
-        ask(action, () -> {
         });
     }
 
@@ -431,12 +415,11 @@ final class InventorySession implements MenuContext, InputHost {
         return awaitingInput && endWaiting(reason);
     }
 
-    /// Runs `opening`, during which this screen's window closing for another one **pauses it quietly**.
-    ///
-    /// @return what `opening` returned
-    boolean stepAside(@NotNull BooleanSupplier opening) {
+    /// Runs `opening`, during which this screen's window closing for another screen **pauses it**.
+    @Override
+    public boolean giveWay(boolean announce, @NotNull BooleanSupplier opening) {
         pausing = true;
-        pausingSilently = true;
+        pausingSilently = !announce;
         try {
             return opening.getAsBoolean();
         } finally {
@@ -447,7 +430,8 @@ final class InventorySession implements MenuContext, InputHost {
 
     /// Shows this screen again if it paused for an opening that then failed. If another plugin refuses that too,
     /// **the stack ends**, since nothing else could show.
-    void restore() {
+    @Override
+    public void restore() {
         if (paused && !isClosed() && !resume()) {
             paused = false;
             finishClose(CloseReason.PLUGIN);
@@ -460,7 +444,8 @@ final class InventorySession implements MenuContext, InputHost {
     /// - If another plugin refuses the window, it **stays paused**, frozen again if it was.
     ///
     /// @return whether it shows again
-    boolean resume() {
+    @Override
+    public boolean resume() {
         if (isClosed() || !paused) {
             return false;
         }
@@ -498,7 +483,8 @@ final class InventorySession implements MenuContext, InputHost {
     }
 
     /// Ends this paused screen without touching the screens below, because navigation skips past it.
-    void endPaused() {
+    @Override
+    public void endPaused() {
         if (paused && !isClosed()) {
             handingOff = true;
             finishClose(CloseReason.SCREEN);
@@ -543,7 +529,8 @@ final class InventorySession implements MenuContext, InputHost {
         titleSource.set(title);
     }
 
-    void close() {
+    @Override
+    public void close() {
         if (isClosed()) {
             return;
         }
@@ -819,13 +806,14 @@ final class InventorySession implements MenuContext, InputHost {
                 scope.domain().report(exception);
             }
         }
-        InventorySession below = openBelow();
+        StackedScreen below = openBelow();
         if (endsStack && below != null) {
             below.endStack(reason);
         }
     }
 
-    private void endStack(@NotNull CloseReason reason) {
+    @Override
+    public void endStack(@NotNull CloseReason reason) {
         paused = false;
         finishClose(reason);
     }

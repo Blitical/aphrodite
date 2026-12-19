@@ -1,9 +1,9 @@
 package dev.blitical.aphrodite.inventory.navigation;
 
 import dev.blitical.aphrodite.element.Element;
+import dev.blitical.aphrodite.flow.ScreenNavigator;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import dev.blitical.aphrodite.inventory.click.Feedback;
-import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
 import dev.blitical.aphrodite.layout.navigation.PageState;
 import dev.blitical.aphrodite.layout.navigation.ScrollDirection;
 import dev.blitical.aphrodite.layout.navigation.ScrollState;

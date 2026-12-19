@@ -1,26 +1,29 @@
-package dev.blitical.aphrodite.core.inventory;
+package dev.blitical.aphrodite.core.flow;
 
-import dev.blitical.aphrodite.inventory.InventoryScreen;
-import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
+import dev.blitical.aphrodite.Screen;
+import dev.blitical.aphrodite.flow.ScreenNavigator;
 import dev.blitical.aphrodite.reactive.Scope;
 import java.util.Objects;
 import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-/// The [ScreenNavigator] of one session: **a stack of sessions**, each pointing at the one below.
+/// The [ScreenNavigator] of one screen: **a stack of screens**, each pointing at the one below, whatever kind they
+/// are.
 ///
-/// - Pushing opens a child session; the window change pauses this one, see [InventorySession#open].
-/// - Going back resumes a session below over this one. This one **steps aside quietly** while that happens, and only
-///   ends once the other window really opened. If it didn't, this one shows again.
-/// - Everything waits for the next tick inside an event of the window, like closing.
-/// - **Only the screen on top navigates**, see [InventorySession#navigate(Runnable)].
-final class SessionNavigator implements ScreenNavigator {
+/// - Pushing opens a screen on top; this one gives way, so it pauses instead of ending.
+/// - Going back resumes a screen below over this one. This one **gives way quietly** while that happens, and only
+///   ends once the other screen really shows. If it didn't, this one shows again.
+/// - Everything waits for the next tick inside one of the screen's events, like closing.
+/// - **Only the screen on top navigates**, see [StackedScreen#ask(Runnable, Runnable)].
+public final class StackNavigator implements ScreenNavigator {
 
-    private final @NotNull InventorySession session;
+    private final @NotNull StackedScreen session;
+    private final @NotNull ScreenStarters starters;
 
-    SessionNavigator(@NotNull InventorySession session) {
+    public StackNavigator(@NotNull StackedScreen session, @NotNull ScreenStarters starters) {
         this.session = Objects.requireNonNull(session, "session");
+        this.starters = Objects.requireNonNull(starters, "starters");
     }
 
     @Override
@@ -29,22 +32,18 @@ final class SessionNavigator implements ScreenNavigator {
     }
 
     @Override
-    public void push(@NotNull InventoryScreen screen) {
-        Objects.requireNonNull(screen, "screen");
+    public void push(@NotNull Screen screen) {
         pushWith(screen, null);
     }
 
     @Override
-    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type,
-            @NotNull Consumer<? super R> onResult) {
-        Objects.requireNonNull(screen, "screen");
+    public <R> void push(@NotNull Screen screen, @NotNull Class<R> type, @NotNull Consumer<? super R> onResult) {
         pushWith(screen, typed(type, onResult));
     }
 
     @Override
-    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type, @NotNull Scope owner,
+    public <R> void push(@NotNull Screen screen, @NotNull Class<R> type, @NotNull Scope owner,
             @NotNull Consumer<? super R> onResult, @NotNull Runnable onRefused) {
-        Objects.requireNonNull(screen, "screen");
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(onRefused, "onRefused");
         Consumer<Object> sink = typed(type, onResult);
@@ -54,17 +53,16 @@ final class SessionNavigator implements ScreenNavigator {
             }
         };
 
-        ensurePushable();
+        ensurePushable(screen);
         session.ask(() -> {
             if (owner.isClosed()) {
                 return;
             }
-            boolean opened = InventorySession.open(session.environment(), screen, session.viewer(), session,
-                    result -> {
-                        if (!owner.isClosed()) {
-                            sink.accept(result);
-                        }
-                    }, session, true);
+            boolean opened = starters.start(screen, session.viewer(), session, result -> {
+                if (!owner.isClosed()) {
+                    sink.accept(result);
+                }
+            }, session, true);
             if (!opened) {
                 refused.run();
             }
@@ -78,16 +76,15 @@ final class SessionNavigator implements ScreenNavigator {
     }
 
     @Override
-    public void replace(@NotNull InventoryScreen screen) {
+    public void replace(@NotNull Screen screen) {
         Objects.requireNonNull(screen, "screen");
         ensureOwnerThread();
+        starters.requireStackable(screen);
         session.navigate(() -> {
             // The result goes to the screen that asked for it. If that one ended, nobody hears it.
-            InventorySession below = session.openBelow();
+            StackedScreen below = session.openBelow();
             Consumer<Object> sink = below == session.parent() ? session.resultSink() : null;
-            boolean replaced = InventorySession.open(session.environment(), screen, session.viewer(), below, sink,
-                    session, false);
-            if (replaced) {
+            if (starters.start(screen, session.viewer(), below, sink, session, false)) {
                 session.endPaused();
             }
         });
@@ -97,8 +94,8 @@ final class SessionNavigator implements ScreenNavigator {
     public void home() {
         ensureOwnerThread();
         session.navigate(() -> {
-            InventorySession root = session;
-            for (InventorySession below = session.openBelow(); below != null; below = below.openBelow()) {
+            StackedScreen root = session;
+            for (StackedScreen below = session.openBelow(); below != null; below = below.openBelow()) {
                 root = below;
             }
             if (root != session) {
@@ -115,7 +112,7 @@ final class SessionNavigator implements ScreenNavigator {
         ensureOwnerThread();
         session.navigate(() -> {
             Consumer<Object> sink = session.resultSink();
-            InventorySession owner = session.parent();
+            StackedScreen owner = session.parent();
             if (sink != null && owner != null && !owner.isClosed()) {
                 try {
                     sink.accept(result);
@@ -127,14 +124,15 @@ final class SessionNavigator implements ScreenNavigator {
         });
     }
 
-    private void pushWith(@NotNull InventoryScreen screen, @Nullable Consumer<Object> resultSink) {
-        ensurePushable();
-        session.navigate(() -> InventorySession.open(session.environment(), screen, session.viewer(), session,
-                resultSink, session, true));
+    private void pushWith(@NotNull Screen screen, @Nullable Consumer<Object> resultSink) {
+        ensurePushable(screen);
+        session.navigate(() -> starters.start(screen, session.viewer(), session, resultSink, session, true));
     }
 
-    private void ensurePushable() {
+    private void ensurePushable(@NotNull Screen screen) {
+        Objects.requireNonNull(screen, "screen");
         ensureOwnerThread();
+        starters.requireStackable(screen);
         if (session.depth() + 1 >= MAX_DEPTH) {
             throw new IllegalStateException("At most " + MAX_DEPTH + " screens can be stacked");
         }
@@ -154,7 +152,7 @@ final class SessionNavigator implements ScreenNavigator {
     }
 
     private void backNow() {
-        InventorySession below = session.openBelow();
+        StackedScreen below = session.openBelow();
         if (below == null) {
             session.close();
         } else {
@@ -164,14 +162,14 @@ final class SessionNavigator implements ScreenNavigator {
 
     /// Brings `target` back over this screen, then ends every screen from this one down to `target`.
     ///
-    /// If another plugin refuses `target`'s window, the stack stays as it was: `target` stays paused, and this screen
-    /// shows again.
-    private void returnTo(@NotNull InventorySession target) {
-        if (!session.stepAside(target::resume)) {
+    /// If `target` can't show again, like when another plugin refuses its window, the stack stays as it was: `target`
+    /// stays paused, and this screen shows again.
+    private void returnTo(@NotNull StackedScreen target) {
+        if (!session.giveWay(false, target::resume)) {
             session.restore();
             return;
         }
-        for (InventorySession skipped = session.parent(); skipped != null && skipped != target;
+        for (StackedScreen skipped = session.parent(); skipped != null && skipped != target;
                 skipped = skipped.parent()) {
             skipped.endPaused();
         }
