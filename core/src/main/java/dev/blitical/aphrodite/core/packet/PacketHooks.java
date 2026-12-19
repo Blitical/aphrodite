@@ -54,8 +54,13 @@ public interface PacketHooks {
     /// Starts drawing over `viewer`'s hotbar, showing nothing until [Hotbar#show(int, ItemStack)]. Replaces a hotbar
     /// drawn before. Viewer's thread only.
     ///
-    /// @param uses hears each use of the held slot, **on a network thread**
-    @NotNull Hotbar drawHotbar(@NotNull Player viewer, @NotNull HotbarUses uses);
+    /// @param input hears uses of the held slot and held slot changes, **on a network thread**
+    /// @param paused whether it starts [paused](Hotbar#pause()), like while a window is open
+    @NotNull Hotbar drawHotbar(@NotNull Player viewer, @NotNull HotbarInput input, boolean paused);
+
+    /// Sends `viewer` their real hotbar again, after a drawn one closed. It goes through packet listeners, so an
+    /// open window drawing over the lower inventory keeps showing its own items. Viewer's thread only.
+    void restoreHotbar(@NotNull Player viewer);
 
     /// Packet work for **one window**, from [#expectWindow(Player)]. Viewer's thread only, unless noted.
     ///
@@ -95,15 +100,19 @@ public interface PacketHooks {
                 @NotNull ItemStack result);
     }
 
-    /// A hotbar drawn over the player's real one, from [#drawHotbar(Player, HotbarUses)]. **Any thread.**
+    /// A hotbar drawn over the player's real one, from [#drawHotbar(Player, HotbarInput, boolean)]. **Any thread.**
     ///
-    /// Closing it stops drawing. Send the real items again with [#restoreInventory(Player)].
+    /// - While it draws, the uses it hears **never reach the server**, so the real items underneath do nothing.
+    /// - Closing it stops drawing. Send the real items again with [#restoreHotbar(Player)].
     interface Hotbar extends Hook {
 
         int SLOTS = 9;
 
         /// Shows `item` in `slot`. Null shows nothing.
         void show(int slot, @Nullable ItemStack item);
+
+        /// Whether `generation`, told with a use, is still what `slot` shows: nothing was shown there since.
+        boolean isCurrent(int slot, int generation);
 
         /// Stops drawing for now, like while a window shows the real items anyway.
         void pause();
@@ -112,11 +121,15 @@ public interface PacketHooks {
         void resume();
     }
 
-    /// Hears the uses of a drawn hotbar's held slot. Only told while it draws.
-    @FunctionalInterface
-    interface HotbarUses {
+    /// Hears what the player does with a drawn hotbar. **Network thread.**
+    interface HotbarInput {
 
-        void used(int slot, @NotNull HotbarAction action);
+        /// The player used `slot`, which showed what [Hotbar#show(int, ItemStack)] call `generation` gave it. Only
+        /// told while the hotbar draws, and at most once per action in each client tick.
+        void used(int slot, int generation, @NotNull HotbarAction action);
+
+        /// The selected slot changed, by the player or by the server, in the order the client saw it.
+        void held(int slot);
     }
 
     /// One registration with [PacketHooks]. Closing twice does nothing.

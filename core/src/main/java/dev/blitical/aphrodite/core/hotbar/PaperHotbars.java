@@ -10,11 +10,14 @@ import dev.blitical.aphrodite.inventory.display.ClientDisplay;
 import dev.blitical.aphrodite.reactive.Domain;
 import dev.blitical.aphrodite.reactive.Reactive;
 import dev.blitical.aphrodite.reactive.Scope;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
@@ -23,6 +26,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /// Opens hotbar screens on each viewer's own thread, **one per viewer**.
+///
+/// Switching hotbars is never nested: a hotbar opened while one is closing or setting up, like from its close
+/// handler, waits a tick and then replaces it.
 public final class PaperHotbars implements Hotbars {
 
     private final @NotNull Plugin host;
@@ -30,6 +36,7 @@ public final class PaperHotbars implements Hotbars {
     private final @NotNull PacketFeatures packets;
     private final @NotNull MapIds mapIds;
     private final @NotNull Map<UUID, HotbarSession> sessions = new ConcurrentHashMap<>();
+    private final @NotNull Set<UUID> switching = ConcurrentHashMap.newKeySet();
     private final @NotNull Listener listener = new HotbarListener(this);
     private volatile boolean shuttingDown;
 
@@ -58,7 +65,8 @@ public final class PaperHotbars implements Hotbars {
 
         Domain domain = reactive.domain(viewer);
         HotbarSession current = sessions.get(viewer.getUniqueId());
-        if (domain.isOwnerThread() && (current == null || !current.isDispatching())) {
+        boolean busy = current != null && current.isDispatching() || switching.contains(viewer.getUniqueId());
+        if (domain.isOwnerThread() && !busy) {
             openNow(screen, viewer, hooks);
             return;
         }
@@ -110,29 +118,80 @@ public final class PaperHotbars implements Hotbars {
         }
     }
 
-    /// Closes every hotbar: right away for viewers this thread owns, on their own threads for the rest, and only
-    /// stops drawing for viewers that can't be reached anymore.
-    public void shutdown() {
+    /// Closes every hotbar, and runs `allClosed` once **each of them gave the real hotbar back** or its viewer is gone.
+    ///
+    /// - **Viewers this thread owns** close right away, which is always true on Paper.
+    /// - **Other viewers, host still enabled** (Folia): each closes on its viewer's own scheduler.
+    /// - **Other viewers, host already disabled:** schedulers refuse tasks, so they only stop being drawn over and
+    ///   are logged. Their clients keep showing the drawn items until the server next sends their hotbar.
+    public void shutdown(@NotNull Runnable allClosed) {
+        Objects.requireNonNull(allClosed, "allClosed");
         shuttingDown = true;
-        for (HotbarSession session : List.copyOf(sessions.values())) {
+        List<HotbarSession> open = List.copyOf(sessions.values());
+        AtomicInteger remaining = new AtomicInteger(open.size() + 1);
+        Runnable done = () -> {
+            if (remaining.decrementAndGet() == 0) {
+                allClosed.run();
+            }
+        };
+
+        for (HotbarSession session : open) {
             Player viewer = session.viewer();
             if (host.getServer().isOwnedByCurrentRegion(viewer)) {
-                session.close(CloseReason.SHUTDOWN);
-            } else if (!host.isEnabled()
-                    || viewer.getScheduler().run(host, ignored -> session.close(CloseReason.SHUTDOWN), null) == null) {
+                closeSafely(session);
+                done.run();
+            } else if (host.isEnabled()) {
+                ScheduledTask task = viewer.getScheduler().run(host, ignored -> {
+                    closeSafely(session);
+                    done.run();
+                }, () -> {
+                    session.abandon();
+                    done.run();
+                });
+                if (task == null) {
+                    session.abandon();
+                    done.run();
+                }
+            } else {
+                host.getLogger().warning("Could not give " + viewer.getName() + " their hotbar back during shutdown: "
+                        + "their region is not owned by this thread");
                 session.abandon();
+                done.run();
             }
+        }
+        done.run();
+    }
+
+    private void closeSafely(@NotNull HotbarSession session) {
+        try {
+            session.close(CloseReason.SHUTDOWN);
+        } catch (RuntimeException exception) {
+            host.getLogger().log(Level.WARNING, "Could not close the hotbar of " + session.viewer().getName(),
+                    exception);
+            session.abandon();
         }
     }
 
     private void openNow(@NotNull HotbarScreen screen, @NotNull Player viewer, @NotNull PacketHooks hooks) {
-        if (!viewer.isOnline()) {
+        if (shuttingDown || !viewer.isOnline() || viewer.isDead()) {
             return;
         }
-        closeNow(viewer, CloseReason.OPENED_OTHER);
-        Scope scope = reactive.rootScope(reactive.domain(viewer));
-        scope.provide(ClientDisplay.KEY, new HotbarClientDisplay(viewer, hooks, mapIds));
-        HotbarSession session = HotbarSession.open(this, scope, hooks, screen, viewer);
-        sessions.put(viewer.getUniqueId(), session);
+        UUID id = viewer.getUniqueId();
+        if (!switching.add(id)) {
+            reactive.domain(viewer).executeLater(1, () -> openNow(screen, viewer, hooks));
+            return;
+        }
+
+        try {
+            closeNow(viewer, CloseReason.OPENED_OTHER);
+            Scope scope = reactive.rootScope(reactive.domain(viewer));
+            scope.provide(ClientDisplay.KEY, new HotbarClientDisplay(viewer, hooks, mapIds));
+            HotbarSession session = HotbarSession.open(this, scope, hooks, screen, viewer);
+            if (!session.isClosed()) {
+                sessions.put(id, session);
+            }
+        } finally {
+            switching.remove(id);
+        }
     }
 }

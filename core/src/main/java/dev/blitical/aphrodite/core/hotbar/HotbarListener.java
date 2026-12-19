@@ -1,9 +1,10 @@
 package dev.blitical.aphrodite.core.hotbar;
 
+import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
 import dev.blitical.aphrodite.event.lifecycle.CloseReason;
-import dev.blitical.aphrodite.hotbar.HotbarAction;
 import dev.blitical.aphrodite.hotbar.HotbarCanvas;
 import dev.blitical.aphrodite.inventory.ItemIds;
+import io.papermc.paper.event.player.PlayerPickItemEvent;
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent;
 import java.util.Objects;
 import org.bukkit.entity.Player;
@@ -27,20 +28,21 @@ import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
-import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
-import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.InventoryView;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-/// **Locks the real hotbar** under an open hotbar screen, and hears the left-clicks packets can't tell apart.
+/// **Locks the real hotbar** under an open hotbar screen.
 ///
-/// - Right-clicks, drops and hand swaps reach the screen from the client's packets. Here, the server's own handling
-///   of them is cancelled, so the real items do nothing.
-/// - In the player's own inventory, nothing can be moved into, out of or over the hotbar.
+/// - Uses reach the screen from the client's packets, which keep them from the server. What still gets through,
+///   like breaking a block or another hand's item, is cancelled here, so the real items do nothing.
+/// - In the player's own inventory, nothing can be moved into, out of or over the hotbar, by clicks, picking blocks
+///   or the recipe book.
 /// - A window hides the hotbar until it closes. Clicks in a window touch the real items, which it shows.
+/// - **A drawn item never becomes real**, even long after its hotbar closed, like from a creative saved hotbar.
 final class HotbarListener implements Listener {
 
     private static final int FIRST_HOTBAR_RAW_SLOT = 36;
@@ -53,14 +55,9 @@ final class HotbarListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW)
     public void onInteract(@NotNull PlayerInteractEvent event) {
-        HotbarSession session = active(event.getPlayer());
-        if (session == null || event.getAction() == Action.PHYSICAL) {
-            return;
-        }
-        event.setUseItemInHand(Event.Result.DENY);
-        event.setUseInteractedBlock(Event.Result.DENY);
-        if (event.getHand() == EquipmentSlot.HAND && event.getAction().isLeftClick()) {
-            session.use(event.getPlayer().getInventory().getHeldItemSlot(), HotbarAction.LEFT_CLICK);
+        if (event.getAction() != Action.PHYSICAL && active(event.getPlayer()) != null) {
+            event.setUseItemInHand(Event.Result.DENY);
+            event.setUseInteractedBlock(Event.Result.DENY);
         }
     }
 
@@ -91,6 +88,21 @@ final class HotbarListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW)
     public void onDrop(@NotNull PlayerDropItemEvent event) {
+        if (isDrawn(event.getItemDrop().getItemStack())) {
+            // Cancelling would put it in the inventory. It is gone instead.
+            event.getItemDrop().remove();
+            return;
+        }
+        cancelFor(event.getPlayer(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOW)
+    public void onPick(@NotNull PlayerPickItemEvent event) {
+        cancelFor(event.getPlayer(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOW)
+    public void onRecipeBook(@NotNull PlayerRecipeBookClickEvent event) {
         cancelFor(event.getPlayer(), event);
     }
 
@@ -101,7 +113,9 @@ final class HotbarListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW)
     public void onClick(@NotNull InventoryClickEvent event) {
-        if (event.getWhoClicked() instanceof Player player && active(player) != null && touchesHotbar(event)) {
+        if (isDrawn(event.getCursor()) || isDrawn(event.getCurrentItem())) {
+            event.setCancelled(true);
+        } else if (event.getWhoClicked() instanceof Player player && active(player) != null && touchesHotbar(event)) {
             event.setCancelled(true);
         }
     }
@@ -131,19 +145,12 @@ final class HotbarListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onHeld(@NotNull PlayerItemHeldEvent event) {
-        HotbarSession session = hotbars.session(event.getPlayer());
-        if (session != null) {
-            session.held().set(event.getNewSlot());
-        }
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(@NotNull PlayerDeathEvent event) {
         hotbars.closeNow(event.getPlayer(), CloseReason.DEATH);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    /// Before the inventory listener forgets the player's map ids, so the hotbar's maps are given back first.
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onQuit(@NotNull PlayerQuitEvent event) {
         hotbars.closeNow(event.getPlayer(), CloseReason.DISCONNECT);
     }
@@ -159,12 +166,7 @@ final class HotbarListener implements Listener {
         }
     }
 
-    /// A drawn item can still end up on the cursor, like through a creative pick, and must never become real.
     private static boolean touchesHotbar(@NotNull InventoryClickEvent event) {
-        if (ItemIds.read(event.getCursor()) == HotbarSession.DRAWN_MARK
-                || ItemIds.read(event.getCurrentItem()) == HotbarSession.DRAWN_MARK) {
-            return true;
-        }
         if (!isOwnInventory(event.getView())) {
             return false;
         }
@@ -172,6 +174,11 @@ final class HotbarListener implements Listener {
         InventoryAction action = event.getAction();
         return isHotbarRawSlot(event.getRawSlot()) || click == ClickType.NUMBER_KEY || click == ClickType.SWAP_OFFHAND
                 || action == InventoryAction.MOVE_TO_OTHER_INVENTORY || action == InventoryAction.COLLECT_TO_CURSOR;
+    }
+
+    /// A drawn item can still end up on the client's cursor or in its saved hotbars, and must never become real.
+    private static boolean isDrawn(@Nullable ItemStack item) {
+        return ItemIds.read(item) == HotbarSession.DRAWN_MARK;
     }
 
     private static boolean isOwnInventory(@NotNull InventoryView view) {

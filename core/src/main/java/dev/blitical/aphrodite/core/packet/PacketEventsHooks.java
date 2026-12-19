@@ -115,12 +115,30 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     }
 
     @Override
-    public @NotNull Hotbar drawHotbar(@NotNull Player viewer, @NotNull HotbarUses uses) {
+    public @NotNull Hotbar drawHotbar(@NotNull Player viewer, @NotNull HotbarInput input, boolean paused) {
         User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
         if (user == null) {
             throw new IllegalStateException(viewer.getName() + " has no PacketEvents connection");
         }
-        return hotbars.draw(user, viewer.getUniqueId(), viewer.getInventory().getHeldItemSlot(), uses);
+        return hotbars.draw(user, viewer.getUniqueId(), viewer.getInventory().getHeldItemSlot(), input, paused);
+    }
+
+    @Override
+    public void restoreHotbar(@NotNull Player viewer) {
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        if (user == null) {
+            return;
+        }
+        PlayerInventory inventory = viewer.getInventory();
+        List<com.github.retrooper.packetevents.protocol.item.ItemStack> real = new ArrayList<>(Hotbar.SLOTS);
+        for (int slot = 0; slot < Hotbar.SLOTS; slot++) {
+            real.add(convert(inventory.getItem(slot)));
+        }
+        WindowPackets.inWindowOrder(user, () -> {
+            for (int slot = 0; slot < Hotbar.SLOTS; slot++) {
+                user.sendPacket(new WrapperPlayServerSetPlayerInventory(slot, real.get(slot)));
+            }
+        });
     }
 
     @Override
@@ -137,9 +155,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
         PlayerInventory inventory = viewer.getInventory();
         List<com.github.retrooper.packetevents.protocol.item.ItemStack> real = new ArrayList<>(INVENTORY_SLOTS);
         for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
-            ItemStack item = inventory.getItem(slot);
-            real.add(item == null || item.isEmpty() ? com.github.retrooper.packetevents.protocol.item.ItemStack.EMPTY
-                    : SpigotConversionUtil.fromBukkitItemStack(item));
+            real.add(convert(inventory.getItem(slot)));
         }
         WindowPackets.inWindowOrder(user, () -> {
             for (int slot = 0; slot < INVENTORY_SLOTS; slot++) {
@@ -164,6 +180,12 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     @Override
     public void close() {
         PacketEvents.getAPI().getEventManager().unregisterListener(listener);
+    }
+
+    private static com.github.retrooper.packetevents.protocol.item.@NotNull ItemStack convert(
+            @Nullable ItemStack item) {
+        return item == null || item.isEmpty() ? com.github.retrooper.packetevents.protocol.item.ItemStack.EMPTY
+                : SpigotConversionUtil.fromBukkitItemStack(item);
     }
 
     private record Recipes(@NotNull Map<ResourceLocation, RecipePropertySet> itemSets,

@@ -11,6 +11,9 @@ import org.jetbrains.annotations.NotNull;
 ///
 /// - What it shows is drawn over the player's real hotbar, which stays untouched underneath.
 /// - Using a slot sends a [HotbarUse] to the element drawn there.
+/// - **Only hotbar events reach it:** [HotbarUse] and [dev.blitical.aphrodite.event.lifecycle.ScreenCloseEvent].
+///   Events published through [dev.blitical.aphrodite.event.Events], and Paper events, don't reach hotbar screens
+///   yet. Listen to those outside, and change signals the hotbar reads.
 /// - Owning thread only, like every canvas.
 public interface HotbarCanvas extends Canvas<ItemCell> {
 

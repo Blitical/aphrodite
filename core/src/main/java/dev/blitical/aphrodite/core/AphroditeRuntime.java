@@ -87,8 +87,7 @@ public final class AphroditeRuntime implements AutoCloseable {
             return;
         }
 
-        hotbars.shutdown();
-        HandlerList.unregisterAll(hotbars.listener());
+        hotbars.shutdown(() -> HandlerList.unregisterAll(hotbars.listener()));
         // The listener keeps denying clicks on screens that couldn't close yet, so it leaves only after the last one.
         screens.shutdown(() -> HandlerList.unregisterAll(screens.listener()));
         aphrodite.host().getServer().getServicesManager().unregister(Aphrodite.class, aphrodite);

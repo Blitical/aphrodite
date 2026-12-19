@@ -28,16 +28,13 @@ import org.jetbrains.annotations.Nullable;
 /// One viewer's open [HotbarScreen]: a 9 × 1 canvas, **drawn over their real hotbar through packets**.
 ///
 /// - Paused while a window is open, since windows show the real items anyway.
-/// - One press can reach the server twice, like a right-click on a block, so a repeat of the same action within a
-///   tick is dropped.
-/// - Closing inside one of its own handlers waits until the handler finished.
+/// - A use only reaches the element the player saw: if the slot changed before the use arrived, it is dropped.
+/// - Closing inside one of its own handlers waits until the outermost handler finished.
 /// - Owning thread only, unless noted.
 final class HotbarSession {
 
     /// Stamped on every drawn item under [ItemIds#KEY], so a copy of one never counts as a real item.
     static final long DRAWN_MARK = -1;
-
-    private static final long REPEAT_NANOS = 50_000_000L;
 
     private final @NotNull Player viewer;
     private final @NotNull Scope scope;
@@ -46,7 +43,6 @@ final class HotbarSession {
     private final @NotNull PacketHooks.Hotbar drawn;
     private final @NotNull CanvasSession<ItemCell> canvas;
     private final @NotNull MutableSignal<Integer> held;
-    private final long @NotNull [] lastUse = new long[HotbarAction.values().length];
     private boolean paused;
     private boolean closed;
     private int dispatching;
@@ -61,12 +57,14 @@ final class HotbarSession {
         this.canvas = new CanvasSession<>(scope, viewer, ItemCellTransparency.INSTANCE, EventInterest.NONE,
                 HotbarCanvas.SLOTS, 1);
         this.held = scope.signal(viewer.getInventory().getHeldItemSlot());
-        Domain domain = scope.domain();
-        this.drawn = hooks.drawHotbar(viewer, (slot, action) -> domain.execute(() -> use(slot, action)));
+        // Paused from the start, so nothing drawn can leak into a window that is already open.
+        this.paused = hasWindowOpen();
+        this.drawn = hooks.drawHotbar(viewer, new Input(scope.domain()), paused);
     }
 
     /// Runs `screen`'s setup for `viewer` and starts drawing.
     ///
+    /// @return the session, which is already closed if the setup closed it
     /// @throws RuntimeException whatever the setup threw, after giving the real hotbar back
     static @NotNull HotbarSession open(@NotNull PaperHotbars hotbars, @NotNull Scope scope,
             @NotNull PacketHooks hooks, @NotNull HotbarScreen screen, @NotNull Player viewer) {
@@ -81,12 +79,12 @@ final class HotbarSession {
         try {
             SessionHotbarCanvas setupCanvas = new SessionHotbarCanvas(session, session.canvas.canvas());
             Tracker.runUntracked(() -> screen.setup().accept(setupCanvas));
+            if (session.closed) {
+                return session;
+            }
             for (int slot = 0; slot < HotbarCanvas.SLOTS; slot++) {
                 int drawnSlot = slot;
                 scope.effect(() -> session.draw(drawnSlot));
-            }
-            if (session.hasWindowOpen()) {
-                session.pause();
             }
         } catch (RuntimeException exception) {
             session.end();
@@ -112,27 +110,29 @@ final class HotbarSession {
         return dispatching > 0;
     }
 
-    void use(int slot, @NotNull HotbarAction action) {
-        if (!isActive()) {
+    boolean isClosed() {
+        return closed;
+    }
+
+    void use(int slot, int generation, @NotNull HotbarAction action) {
+        if (action == HotbarAction.SWAP_HANDS && viewer.isOnline()) {
+            // The client may have swapped the drawn item into its off hand, which only the server can put back.
+            viewer.updateInventory();
+        }
+        if (!isActive() || !drawn.isCurrent(slot, generation)) {
             return;
         }
-        long now = System.nanoTime();
-        if (now - lastUse[action.ordinal()] < REPEAT_NANOS) {
-            return;
-        }
-        lastUse[action.ordinal()] = now;
 
         dispatching++;
         try {
             canvas.dispatch(Dispatch.direct(new HotbarUse(viewer, slot, action), viewer), slot);
         } finally {
             dispatching--;
-        }
-        if (pendingClose != null) {
-            close(pendingClose);
-        } else if (action == HotbarAction.DROP || action == HotbarAction.SWAP_HANDS) {
-            // The client already moved the drawn item, and the server had nothing to undo it with.
-            viewer.updateInventory();
+            CloseReason reason = pendingClose;
+            if (dispatching == 0 && reason != null) {
+                pendingClose = null;
+                close(reason);
+            }
         }
     }
 
@@ -173,16 +173,19 @@ final class HotbarSession {
         end();
     }
 
-    /// Stops drawing **without touching the world**, for when the viewer's thread can't be reached. Any thread.
+    /// Stops drawing and forgets this session **without touching the world**, for when the viewer's thread can't be
+    /// reached. Its scope goes with the viewer's domain. Any thread.
     void abandon() {
+        closed = true;
         drawn.close();
+        hotbars.forget(this);
     }
 
     private void end() {
         closed = true;
         drawn.close();
         if (viewer.isOnline()) {
-            hooks.restoreInventory(viewer);
+            hooks.restoreHotbar(viewer);
         }
         scope.close();
         hotbars.forget(this);
@@ -196,6 +199,30 @@ final class HotbarSession {
     private boolean hasWindowOpen() {
         InventoryType open = viewer.getOpenInventory().getType();
         return open != InventoryType.CRAFTING && open != InventoryType.CREATIVE;
+    }
+
+    /// Tells this session what the player does, on its own thread.
+    private final class Input implements PacketHooks.HotbarInput {
+
+        private final @NotNull Domain domain;
+
+        private Input(@NotNull Domain domain) {
+            this.domain = Objects.requireNonNull(domain, "domain");
+        }
+
+        @Override
+        public void used(int slot, int generation, @NotNull HotbarAction action) {
+            domain.execute(() -> use(slot, generation, action));
+        }
+
+        @Override
+        public void held(int slot) {
+            domain.execute(() -> {
+                if (!closed) {
+                    held.set(slot);
+                }
+            });
+        }
     }
 
     /// Marks `copy`, which [ItemCell.Filled#item()] already made.
