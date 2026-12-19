@@ -4,6 +4,7 @@ import dev.blitical.aphrodite.core.dialog.DialogView.InputView;
 import dev.blitical.aphrodite.dialog.DialogInput;
 import io.papermc.paper.dialog.DialogResponseView;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /// Turns fields into **what the game shows**, and what the player entered **back into their signals**.
 ///
@@ -37,7 +38,7 @@ final class DialogInputs {
             case DialogInput.Text text -> {
                 String typed = response.getText(key);
                 if (typed != null) {
-                    text.value().set(cut(typed, text.maxLength()));
+                    text.value().set(cut(limitLines(typed, text.maxLines()), text.maxLength()));
                 }
             }
             case DialogInput.Toggle toggle -> {
@@ -50,7 +51,7 @@ final class DialogInputs {
             case DialogInput.Range range -> {
                 Float picked = response.getFloat(key);
                 if (picked != null && Float.isFinite(picked)) {
-                    range.value().set(range.clamp(picked));
+                    range.value().set(range.snap(picked));
                 }
             }
         }
@@ -60,7 +61,7 @@ final class DialogInputs {
         return choice.indexOf(choice.value().get());
     }
 
-    private static <T> void choose(@NotNull DialogInput.Choice<T> choice, String id) {
+    private static <T> void choose(@NotNull DialogInput.Choice<T> choice, @Nullable String id) {
         if (id == null) {
             return;
         }
@@ -73,6 +74,21 @@ final class DialogInputs {
         if (picked >= 0 && picked < choice.options().size()) {
             choice.value().set(choice.options().get(picked).value());
         }
+    }
+
+    /// `text` with at most `maxLines` lines, or on one line if it is 0, like the box the player typed in.
+    private static @NotNull String limitLines(@NotNull String text, int maxLines) {
+        if (maxLines == 0) {
+            return text.indexOf('\n') < 0 && text.indexOf('\r') < 0 ? text : text.replaceAll("[\r\n]+", " ");
+        }
+        int end = -1;
+        for (int line = 0; line < maxLines; line++) {
+            end = text.indexOf('\n', end + 1);
+            if (end < 0) {
+                return text;
+            }
+        }
+        return text.substring(0, end);
     }
 
     /// `text` cut to `length` characters, never splitting a character made of two halves.

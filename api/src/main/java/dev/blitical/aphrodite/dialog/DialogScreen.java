@@ -19,6 +19,9 @@ import org.jetbrains.annotations.NotNull;
 /// - It closes when the player clicks the exit button or presses Escape, dies or leaves, when something else opens
 ///   over it, or with [DialogCanvas#close()].
 /// - It stacks with inventory screens: either can push the other, see [dev.blitical.aphrodite.flow.ScreenNavigator].
+/// - **The game never says when another plugin shows its own dialog over it, or clears it.** Aphrodite still counts
+///   it as open then, and shows it again on its next change. Close it with [Dialogs#close(Player)] before showing
+///   one of your own.
 ///
 /// ```java
 /// DialogScreen notice = DialogScreen.of(Component.text("Welcome"), ui -> {

@@ -23,7 +23,7 @@ public final class Mounter {
     private Mounter() {
     }
 
-    public static <C> @NotNull Layer<C> element(@NotNull Element<C> element, @NotNull Scope scope,
+    public static <C> @NotNull ElementLayer<C> element(@NotNull Element<C> element, @NotNull Scope scope,
             @NotNull MountEnvironment<C> environment, @NotNull LayerActivity activity) {
         Objects.requireNonNull(element, "element");
         return Tracker.untracked(() -> {

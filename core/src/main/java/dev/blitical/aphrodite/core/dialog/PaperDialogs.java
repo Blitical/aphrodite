@@ -15,6 +15,7 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -28,7 +29,8 @@ import org.jetbrains.annotations.Nullable;
 ///
 /// - A viewer sees at most one dialog. Showing another one **displaces** it: it pauses if the new one was pushed over
 ///   it, and ends otherwise.
-/// - Opening a dialog inside one of a screen's own handlers waits a tick, like opening a window does.
+/// - Opening a dialog inside one of a screen's own handlers waits a tick, like opening a window does. So does opening
+///   one while a dialog closes or gives way, like from its close handler, so the dialogs never show out of order.
 public final class PaperDialogs implements Dialogs {
 
     private final @NotNull Plugin host;
@@ -38,6 +40,7 @@ public final class PaperDialogs implements Dialogs {
     private final @NotNull PaperScreens screens;
     private final @NotNull Map<Long, DialogSession> sessions = new ConcurrentHashMap<>();
     private final @NotNull Map<UUID, DialogSession> shown = new ConcurrentHashMap<>();
+    private final @NotNull Set<UUID> switching = ConcurrentHashMap.newKeySet();
     private final @NotNull Listener listener = new DialogListener(this);
     private volatile boolean shuttingDown;
 
@@ -130,22 +133,28 @@ public final class PaperDialogs implements Dialogs {
         return true;
     }
 
-    /// Closes every dialog. **Viewers this thread owns** close right away; others close on their own scheduler while
-    /// the host is enabled, and are left to their domain otherwise.
+    /// Closes every dialog and takes it off its viewer's screen.
+    ///
+    /// - **Viewers this thread owns** close right away, which is always true on Paper.
+    /// - **Other viewers, host still enabled** (Folia): each closes on its viewer's own scheduler, which also takes
+    ///   it off their screen if Aphrodite's scopes were disposed first.
+    /// - **Other viewers, host already disabled:** schedulers refuse tasks, so their dialog is only taken off their
+    ///   screen, which sending a packet allows from any thread. Their screens may not hear the close.
     public void shutdown() {
         shuttingDown = true;
         for (DialogSession session : List.copyOf(sessions.values())) {
             Player viewer = session.viewer();
             if (host.getServer().isOwnedByCurrentRegion(viewer)) {
-                closeSafely(session);
+                shutDownSafely(session);
             } else if (host.isEnabled()) {
-                ScheduledTask task = viewer.getScheduler().run(host, ignored -> closeSafely(session), null);
+                ScheduledTask task = viewer.getScheduler().run(host, ignored -> shutDownSafely(session), null);
                 if (task == null) {
                     sessions.remove(session.id(), session);
                 }
             } else {
                 host.getLogger().warning("Could not close the dialog of " + viewer.getName()
-                        + " during shutdown: their region is not owned by this thread");
+                        + " during shutdown: their region is not owned by this thread, so it is only cleared");
+                clearSafely(session);
             }
         }
     }
@@ -171,11 +180,28 @@ public final class PaperDialogs implements Dialogs {
         shown.remove(session.viewer().getUniqueId(), session);
     }
 
-    /// Marks `session` as the dialog its viewer sees, **displacing** the one they saw before.
+    /// Marks `session` as the dialog its viewer sees, **displacing** the one they saw before and ending inventory
+    /// screens waiting for typed text.
     void showing(@NotNull DialogSession session) {
-        DialogSession previous = shown.put(session.viewer().getUniqueId(), session);
-        if (previous != null && previous != session) {
-            previous.displaced(CloseReason.OPENED_OTHER);
+        Player viewer = session.viewer();
+        DialogSession previous = shown.put(viewer.getUniqueId(), session);
+        transition(viewer, () -> {
+            if (previous != null && previous != session) {
+                previous.displaced(CloseReason.OPENED_OTHER);
+            }
+            screens.otherScreenShown(viewer);
+        });
+    }
+
+    /// Runs `step` of a dialog closing or giving way. Dialogs opened meanwhile wait a tick. Viewer's thread.
+    void transition(@NotNull Player viewer, @NotNull Runnable step) {
+        boolean outermost = switching.add(viewer.getUniqueId());
+        try {
+            step.run();
+        } finally {
+            if (outermost) {
+                switching.remove(viewer.getUniqueId());
+            }
         }
     }
 
@@ -216,15 +242,29 @@ public final class PaperDialogs implements Dialogs {
 
     private boolean isBusy(@NotNull Player viewer) {
         DialogSession current = shown.get(viewer.getUniqueId());
-        return screens.isHandlingEvent(viewer) || current != null && current.isDispatching();
+        return screens.isHandlingEvent(viewer) || switching.contains(viewer.getUniqueId())
+                || current != null && current.isDispatching();
     }
 
-    private void closeSafely(@NotNull DialogSession session) {
+    private void shutDownSafely(@NotNull DialogSession session) {
         try {
-            session.closeFor(CloseReason.SHUTDOWN);
+            session.shutDown();
         } catch (RuntimeException exception) {
             host.getLogger().log(Level.WARNING, "Could not close the dialog of " + session.viewer().getName(),
                     exception);
+            clearSafely(session);
+        }
+    }
+
+    private void clearSafely(@NotNull DialogSession session) {
+        sessions.remove(session.id(), session);
+        Player viewer = session.viewer();
+        if (shown.remove(viewer.getUniqueId(), session) && viewer.isOnline()) {
+            try {
+                viewer.closeDialog();
+            } catch (RuntimeException exception) {
+                host.getLogger().log(Level.WARNING, "Could not clear the dialog of " + viewer.getName(), exception);
+            }
         }
     }
 }

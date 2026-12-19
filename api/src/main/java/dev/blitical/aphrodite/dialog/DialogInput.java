@@ -13,6 +13,8 @@ import org.jetbrains.annotations.Nullable;
 /// - Whatever the player entered is written into the signal **when they click a button**, before the click's
 ///   handlers run. The game sends nothing while they type.
 /// - Pass an [dev.blitical.aphrodite.element.InputState] to know whether the player changed anything.
+/// - Bind fields to signals **of the viewer's own screen**, like ones made in the setup. A signal another domain owns
+///   takes the entered value a moment later, after the click's handlers ran.
 ///
 /// ```java
 /// MutableSignal<String> name = ui.signal(pet.name());
@@ -195,6 +197,16 @@ public sealed interface DialogInput<T> permits DialogInput.Text, DialogInput.Tog
             float low = Math.min(start, end);
             float high = Math.max(start, end);
             return Float.isNaN(number) ? low : Math.clamp(number, low, high);
+        }
+
+        /// `number` moved into the range and **onto the nearest step**, like the slider can pick it.
+        public float snap(float number) {
+            float clamped = clamp(number);
+            if (step == null) {
+                return clamped;
+            }
+            float steps = Math.round((clamped - start) / step);
+            return clamp(start + steps * step);
         }
     }
 

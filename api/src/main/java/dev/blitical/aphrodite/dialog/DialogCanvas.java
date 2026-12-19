@@ -59,6 +59,8 @@ public interface DialogCanvas extends RenderContext, ScreenNavigator {
     /// - With exactly one [action](#action(Element)), the two sit side by side, like "Yes" and "No".
     /// - Clicking it closes the dialog once its handlers ran, unless they navigated or the dialog is
     ///   [locked](#closable(Signal)). Handlers that want to go back instead call [#back()].
+    /// - **Its handlers run even while the dialog is locked**, so one that navigates, like a "Back" button, still
+    ///   works. Only the closing that follows when nothing navigated is held back.
     ///
     /// @throws IllegalStateException if called from another thread
     void exit(@NotNull Element<ButtonCell> button);
@@ -81,7 +83,7 @@ public interface DialogCanvas extends RenderContext, ScreenNavigator {
     void title(@NotNull Signal<Component> title);
 
     /// Whether the player may close the dialog themselves, with Escape or the exit button. While it is `false`,
-    /// Escape does nothing.
+    /// Escape does nothing, and the exit button only runs its handlers.
     ///
     /// @throws IllegalStateException if called from another thread
     void closable(@NotNull Signal<Boolean> closable);

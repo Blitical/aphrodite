@@ -35,6 +35,12 @@ public final class ElementLayer<C> implements Layer<C> {
         return transparency.isPass(output.peek()) ? Propagation.PASS : handlers.dispatch(dispatch, Position.ORIGIN);
     }
 
+    /// Offers the event to its handlers **whatever it shows now**. For screens that already checked it showed when
+    /// the player acted on it, like a dialog button whose click also changed what it shows. **Untracked.**
+    public @NotNull Propagation deliver(@NotNull Dispatch dispatch) {
+        return handlers.dispatch(dispatch, Position.ORIGIN);
+    }
+
     @Override
     public @Nullable Object ownerAt(int x, int y) {
         return transparency.isPass(output.peek()) ? null : this;

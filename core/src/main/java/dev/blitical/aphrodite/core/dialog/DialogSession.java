@@ -13,9 +13,11 @@ import dev.blitical.aphrodite.core.event.HandlerChain;
 import dev.blitical.aphrodite.core.flow.CloseLock;
 import dev.blitical.aphrodite.core.flow.StackNavigator;
 import dev.blitical.aphrodite.core.flow.StackedScreen;
+import dev.blitical.aphrodite.core.layout.ElementLayer;
 import dev.blitical.aphrodite.core.layout.Layer;
 import dev.blitical.aphrodite.core.reactive.ReactiveScope;
 import dev.blitical.aphrodite.core.reactive.graph.PauseGate;
+import dev.blitical.aphrodite.core.reactive.graph.PendingValue;
 import dev.blitical.aphrodite.core.reactive.graph.ReactiveDomain;
 import dev.blitical.aphrodite.core.reactive.graph.Tracker;
 import dev.blitical.aphrodite.dialog.BodyCell;
@@ -59,7 +61,10 @@ import org.jetbrains.annotations.Nullable;
 ///   screen [refreshes on change](DialogScreen#refreshesOnChange()), otherwise after the next click.
 /// - **The game says nothing when a dialog goes away**, except through its exit button, which Escape clicks. So
 ///   whatever replaces it says so: another dialog through [PaperDialogs], a window through [DialogListener].
-/// - Navigation and closing asked for by handlers run **once the outermost handler finished**.
+/// - Navigation and closing asked for by handlers run **once the outermost handler finished**. Closing wins: it
+///   refuses the navigation asked for alongside it.
+/// - A click only counts for **a button of the latest showing**, checked before what the player entered is taken.
+/// - Parts still waiting for a value from another domain are left out until it arrives.
 /// - Viewer's thread only.
 final class DialogSession implements StackedScreen {
 
@@ -84,12 +89,14 @@ final class DialogSession implements StackedScreen {
     private final @NotNull MountContext root;
     private final @NotNull List<Layer<BodyCell>> body = new ArrayList<>();
     private final @NotNull List<DialogInput<?>> inputs = new ArrayList<>();
-    private final @NotNull List<Layer<ButtonCell>> actions = new ArrayList<>();
+    private final @NotNull List<ElementLayer<ButtonCell>> actions = new ArrayList<>();
     private final @NotNull MutableSignal<Integer> parts;
+    private final @NotNull Component fixedTitle;
     private final @NotNull MutableSignal<Signal<Component>> titleSource;
     private final @NotNull MutableSignal<Integer> columns;
-    private final @NotNull List<Runnable> afterDispatch = new ArrayList<>();
-    private @Nullable Layer<ButtonCell> exit;
+    private final @NotNull List<Deferred> afterDispatch = new ArrayList<>();
+    private @Nullable ElementLayer<ButtonCell> exit;
+    private @Nullable ElementLayer<ButtonCell> sentExit;
     private @Nullable Scope exitScope;
     private @Nullable DialogView wanted;
     private @Nullable DialogView shown;
@@ -128,7 +135,8 @@ final class DialogSession implements StackedScreen {
                 broadcast, interest);
         this.root = new MountContext(scope, bodyEnvironment, new HandlerChain(), LayerActivity.ROOT);
         this.parts = scope.signal(0);
-        this.titleSource = scope.signal(Signal.constant(screen.title()));
+        this.fixedTitle = screen.title();
+        this.titleSource = scope.signal(Signal.constant(fixedTitle));
         this.columns = scope.signal(2);
         scope.provide(ScreenNavigator.KEY, navigator);
         scope.onCleanup(fallbacks::releaseAll);
@@ -294,12 +302,12 @@ final class DialogSession implements StackedScreen {
     public void ask(@NotNull Runnable action, @NotNull Runnable refused) {
         Objects.requireNonNull(action, "action");
         Objects.requireNonNull(refused, "refused");
-        if (paused || navigating || isClosed()) {
+        if (paused || navigating || pendingClose != null || isClosed()) {
             refused.run();
         } else if (!opened) {
             scope.domain().executeLater(1, () -> navigateNow(action, refused));
         } else if (dispatching > 0) {
-            afterDispatch.add(() -> navigateNow(action, refused));
+            afterDispatch.add(new Deferred(action, refused));
         } else {
             navigateNow(action, refused);
         }
@@ -418,13 +426,21 @@ final class DialogSession implements StackedScreen {
     }
 
     /// The player clicked `button` of showing `clickedVersion`, having entered `response`.
+    ///
+    /// The button must be one the latest showing has, so what the player entered is only taken for a real click.
+    /// It then hears the click **even if what they entered hides it**.
     void click(int clickedVersion, @NotNull String button, @Nullable DialogResponseView response) {
         if (!showing || paused || isClosed()) {
             return;
         }
+        DialogView sent = shown;
         boolean isExit = PaperDialogFactory.EXIT.equals(button);
-        Layer<ButtonCell> clicked = isExit ? exit : action(button);
-        if (!isExit && clicked == null) {
+        ElementLayer<ButtonCell> clicked = isExit ? sentExit : sentAction(sent, button);
+        if (sent == null || !isExit && clicked == null) {
+            if (!refreshesOnChange) {
+                // The game waits for an answer to a click on a button that no longer shows.
+                send(current());
+            }
             return;
         }
         DialogClick click = new DialogClick(viewer, isExit, clickedVersion != version);
@@ -437,8 +453,7 @@ final class DialogSession implements StackedScreen {
             }
             Dispatch dispatch = Dispatch.direct(click, viewer);
             run(dispatch, () -> {
-                boolean visible = clicked != null && !(clicked.read(0, 0) instanceof ButtonCell.Pass);
-                Propagation routed = visible ? clicked.route(0, 0, dispatch) : Propagation.PASS;
+                Propagation routed = clicked != null ? clicked.deliver(dispatch) : Propagation.PASS;
                 return routed == Propagation.PASS ? root.handlers().dispatch(dispatch, null) : routed;
             });
         } finally {
@@ -479,8 +494,20 @@ final class DialogSession implements StackedScreen {
         }
     }
 
+    /// Ends the dialog for shutdown and takes it off the screen, **even if its scope was disposed already**.
+    void shutDown() {
+        closeFor(CloseReason.SHUTDOWN);
+        if (showing && viewer.isOnline()) {
+            showing = false;
+            viewer.closeDialog();
+        }
+        dialogs.forget(this);
+    }
+
     /// Shows the dialog over whatever the viewer looks at. A window is closed first, or the game would go back to it
     /// once the dialog closes.
+    ///
+    /// It is sent **before** displacing the dialog shown so far, so whatever that one's handlers show comes after it.
     private boolean show() {
         if (isClosed() || !viewer.isOnline()) {
             return false;
@@ -492,10 +519,10 @@ final class DialogSession implements StackedScreen {
                 return false;
             }
         }
-        dialogs.showing(this);
-        send(current());
         showing = true;
-        return true;
+        send(current());
+        dialogs.showing(this);
+        return showing && !isClosed();
     }
 
     private void follow() {
@@ -520,6 +547,7 @@ final class DialogSession implements StackedScreen {
         version++;
         viewer.showDialog(PaperDialogFactory.create(view, id, version, !refreshesOnChange));
         shown = view;
+        sentExit = view.exit() == null ? null : exit;
     }
 
     private @NotNull DialogView current() {
@@ -530,30 +558,44 @@ final class DialogSession implements StackedScreen {
     /// What the dialog shows. **Tracked**, so the effect follows every part.
     private @NotNull DialogView render() {
         parts.get();
-        Component title = titleSource.get().get();
+        Component title = ready(() -> titleSource.get().get());
         List<BodyCell> shownBody = new ArrayList<>(body.size());
         for (Layer<BodyCell> part : body) {
-            BodyCell cell = part.read(0, 0);
-            if (!(cell instanceof BodyCell.Pass)) {
+            BodyCell cell = ready(() -> part.read(0, 0));
+            if (cell != null && !(cell instanceof BodyCell.Pass)) {
                 shownBody.add(cell);
             }
         }
         List<ButtonView> shownActions = new ArrayList<>(actions.size());
         for (int index = 0; index < actions.size(); index++) {
-            if (actions.get(index).read(0, 0) instanceof ButtonCell.Shown cell) {
+            Layer<ButtonCell> action = actions.get(index);
+            if (ready(() -> action.read(0, 0)) instanceof ButtonCell.Shown cell) {
                 shownActions.add(new ButtonView(index, cell));
             }
         }
         Layer<ButtonCell> exitLayer = exit;
-        ButtonCell.Shown exitCell = exitLayer != null && exitLayer.read(0, 0) instanceof ButtonCell.Shown cell
-                ? cell : null;
-        return new DialogView(title, shownBody, inputViews(), shownActions, exitCell, columns.get(), isClosable());
+        ButtonCell exitShown = exitLayer == null ? null : ready(() -> exitLayer.read(0, 0));
+        ButtonCell.Shown exitCell = exitShown instanceof ButtonCell.Shown cell ? cell : null;
+        return new DialogView(title != null ? title : fixedTitle, shownBody, inputViews(), shownActions, exitCell,
+                columns.get(), isClosable());
+    }
+
+    /// What `read` reads, or null while it waits for a value from another domain. Still tracked, so the effect runs
+    /// again once the value arrives.
+    private static <T> @Nullable T ready(@NotNull Supplier<T> read) {
+        try {
+            return read.get();
+        } catch (PendingValue pending) {
+            return null;
+        }
     }
 
     /// Whether the player can close it with Escape. A failing `closable` signal counts as closable.
     private boolean isClosable() {
         try {
             return !lock.locksPlayer(viewer);
+        } catch (PendingValue pending) {
+            return true;
         } catch (RuntimeException exception) {
             scope.domain().report(exception);
             return true;
@@ -563,7 +605,11 @@ final class DialogSession implements StackedScreen {
     private @NotNull List<InputView> inputViews() {
         List<InputView> views = new ArrayList<>(inputs.size());
         for (int index = 0; index < inputs.size(); index++) {
-            views.add(DialogInputs.view(index, inputs.get(index)));
+            int field = index;
+            InputView view = ready(() -> DialogInputs.view(field, inputs.get(field)));
+            if (view != null) {
+                views.add(view);
+            }
         }
         return views;
     }
@@ -581,14 +627,23 @@ final class DialogSession implements StackedScreen {
         });
     }
 
-    private @Nullable Layer<ButtonCell> action(@NotNull String button) {
+    /// The grid button `button` names, if `sent` showed it.
+    private @Nullable ElementLayer<ButtonCell> sentAction(@Nullable DialogView sent, @NotNull String button) {
+        if (sent == null) {
+            return null;
+        }
         int index;
         try {
             index = Integer.parseInt(button);
         } catch (NumberFormatException exception) {
             return null;
         }
-        return index >= 0 && index < actions.size() ? actions.get(index) : null;
+        for (ButtonView action : sent.actions()) {
+            if (action.index() == index) {
+                return actions.get(index);
+            }
+        }
+        return null;
     }
 
     /// The player clicked the exit button or pressed Escape, and no handler navigated or closed.
@@ -618,17 +673,21 @@ final class DialogSession implements StackedScreen {
         if (dispatching > 0) {
             return false;
         }
-        boolean asked = !afterDispatch.isEmpty() || pendingClose != null;
+        CloseReason reason = pendingClose;
+        pendingClose = null;
+        boolean asked = !afterDispatch.isEmpty() || reason != null;
         while (!afterDispatch.isEmpty()) {
-            Runnable action = afterDispatch.removeFirst();
+            Deferred deferred = afterDispatch.removeFirst();
             try {
-                action.run();
+                if (reason != null) {
+                    deferred.refused().run();
+                } else {
+                    navigateNow(deferred.action(), deferred.refused());
+                }
             } catch (RuntimeException exception) {
                 scope.domain().report(exception);
             }
         }
-        CloseReason reason = pendingClose;
-        pendingClose = null;
         if (reason != null && !isClosed()) {
             finishClose(reason);
         }
@@ -677,17 +736,18 @@ final class DialogSession implements StackedScreen {
         closing = true;
         showing = false;
         dialogs.notShowing(this);
+        // Whatever replaced it already took it off the screen, and clearing it then would clear the replacement. It is
+        // cleared before the close handlers run, so a dialog they show isn't cleared with it.
+        if (wasShowing && reason != CloseReason.OPENED_OTHER && viewer.isOnline()) {
+            viewer.closeDialog();
+        }
         try {
-            broadcast(new ScreenCloseEvent(viewer, reason));
+            dialogs.transition(viewer, () -> broadcast(new ScreenCloseEvent(viewer, reason)));
         } finally {
             try {
                 scope.close();
             } catch (RuntimeException exception) {
                 scope.domain().report(exception);
-            }
-            // Whatever replaced it already took it off the screen. Clearing then would clear the replacement.
-            if (wasShowing && reason != CloseReason.OPENED_OTHER && viewer.isOnline()) {
-                viewer.closeDialog();
             }
         }
         StackedScreen below = openBelow();
@@ -696,14 +756,12 @@ final class DialogSession implements StackedScreen {
         }
     }
 
-    /// Sends `event` to the whole dialog. A failing handler is reported, so closing and pausing always finish.
+    /// Sends `event` to the whole dialog.
     private void broadcast(@NotNull Object event) {
         Dispatch dispatch = Dispatch.direct(event, viewer);
         dispatching++;
         try {
             run(dispatch, () -> broadcast.dispatch(dispatch, null));
-        } catch (RuntimeException exception) {
-            scope.domain().report(exception);
         } finally {
             dispatching--;
             runAfterDispatch();
@@ -711,17 +769,25 @@ final class DialogSession implements StackedScreen {
     }
 
     /// Routes `dispatch` untracked, runs the fallback if nobody consumed it, then **flushes** so its effects show
-    /// right away.
+    /// right away. A failing handler is reported, so the click still gets its answer and closing always finishes.
     private void run(@NotNull Dispatch dispatch, @NotNull Supplier<Propagation> route) {
-        Tracker.runUntracked(() -> {
-            if (route.get() == Propagation.PASS) {
-                fallbacks.handle(dispatch);
-            }
-        });
+        try {
+            Tracker.runUntracked(() -> {
+                if (route.get() == Propagation.PASS) {
+                    fallbacks.handle(dispatch);
+                }
+            });
+        } catch (RuntimeException exception) {
+            scope.domain().report(exception);
+        }
         ReactiveDomain.of(scope.domain()).flush();
     }
 
     private void partsChanged() {
         Tracker.runUntracked(() -> parts.update(count -> count + 1));
+    }
+
+    /// Navigation a handler asked for, run once the outermost handler finished.
+    private record Deferred(@NotNull Runnable action, @NotNull Runnable refused) {
     }
 }

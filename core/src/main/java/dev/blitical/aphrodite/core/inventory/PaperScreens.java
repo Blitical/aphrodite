@@ -7,6 +7,7 @@ import dev.blitical.aphrodite.core.inventory.input.PendingInputs;
 import dev.blitical.aphrodite.core.inventory.window.MapIds;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.event.Target;
+import dev.blitical.aphrodite.event.lifecycle.CloseReason;
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.Screens;
 import dev.blitical.aphrodite.reactive.Domain;
@@ -125,6 +126,17 @@ public final class PaperScreens implements Screens, ScreenRouter {
     public boolean isHandlingEvent(@NotNull Player viewer) {
         InventorySession current = index.find(viewer);
         return current != null && current.isHandlingEvent();
+    }
+
+    /// Ends the screens of `viewer` waiting for typed text, because something else took over what they look at, like a
+    /// dialog. Otherwise they would come back over it once the text arrives. **Viewer's thread.**
+    public void otherScreenShown(@NotNull Player viewer) {
+        for (InventorySession session : index.waitingFor(viewer)) {
+            if (session.endInput(CloseReason.OPENED_OTHER)) {
+                index.remove(session);
+                guard.release(session);
+            }
+        }
     }
 
     /// Closes every open screen, and runs `allClosed` once **every one of them is really closed**.
