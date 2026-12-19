@@ -82,8 +82,9 @@ public final class LowerInventory {
         int count = view.countSlots();
         for (int rawSlot = 0; rawSlot < count; rawSlot++) {
             if (view.getInventory(rawSlot) instanceof PlayerInventory) {
+                // Views count armor and offhand too, past the window's end, wrapping onto the main rows.
                 int cell = cellOfInventorySlot(view.convertSlot(rawSlot));
-                if (cell >= 0) {
+                if (cell >= 0 && rawSlots[cell] < 0) {
                     rawSlots[cell] = rawSlot;
                 }
             }
