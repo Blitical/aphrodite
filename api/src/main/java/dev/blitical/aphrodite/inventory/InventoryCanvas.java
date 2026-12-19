@@ -82,7 +82,7 @@ public interface InventoryCanvas extends Canvas<ItemCell>, ScreenNavigator {
     ///
     /// ```java
     /// Canvas<ItemCell> below = ui.lowerInventory();
-    /// below.set(4, 3, Item.of(closeButton).onClick(click -> ui.close()));
+    /// below.set(4, 3, Item.of(closeButton).with(Item.onClick(click -> ui.close())));
     /// ```
     ///
     /// @throws IllegalStateException if PacketEvents is missing

@@ -11,7 +11,7 @@ import org.jetbrains.annotations.NotNull;
 /// - While they type, the screen **pauses**, just like when another screen is pushed over it. Its state stays.
 /// - The future completes **on the viewer's own thread**, so its callbacks can change the screen's signals.
 /// - It is **cancelled** when the input times out, is cancelled, or the screen ends meanwhile. It also ends when the
-///   viewer dies, changes world, or another window opens.
+///   viewer dies, changes world, or another window or a dialog opens.
 /// - **Cancelling it yourself**, or letting a timeout you added to it fire, takes the question back and shows the
 ///   screen again.
 /// - Only the screen on top can ask, one question at a time. Asking from a paused screen cancels right away.

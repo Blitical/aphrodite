@@ -11,7 +11,10 @@ import org.jetbrains.annotations.NotNull;
 /// - Show what the recipe needs with [dev.blitical.aphrodite.inventory.display.ClientDisplay#showGhostRecipe].
 ///
 /// ```java
-/// ui.on(RecipeBookClick.class, click -> display.showGhostRecipe(recipes.ghostOf(click.recipe())));
+/// ui.on(RecipeBookClick.class, click -> {
+///     display.showGhostRecipe(recipes.ghostOf(click.recipe()));
+///     return Propagation.CONSUME;
+/// });
 /// ```
 ///
 /// @param viewer  who clicked

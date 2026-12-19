@@ -8,7 +8,8 @@ import org.jetbrains.annotations.NotNull;
 /// - **Any thread can write.** Writes from other threads are queued onto the signal's [Domain], so
 ///   `CompletableFuture` callbacks can set signals directly.
 /// - Writing a value equal to the current one does nothing, so readers never re-run for no reason.
-/// - Readers update together a moment later, not instantly inside `set`.
+/// - On the owning thread, `get` returns the new value right away. Effects that read it re-run together a moment
+///   later, not inside `set`.
 public interface MutableSignal<T> extends Signal<T> {
 
     void set(@NotNull T value);

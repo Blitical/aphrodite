@@ -59,7 +59,7 @@ public inline fun screen(
  * A screen whose menu has controls, like a furnace's progress, given to `setup` as `controls`.
  *
  * ```kotlin
- * menuScreen(MenuKind.FURNACE, text("Smelter")) { furnace -> furnace.cookProgress(progress) }
+ * menuScreen(MenuKind.FURNACE, text("Smelter")) { furnace -> furnace.cooking(progress) }
  * ```
  */
 public inline fun <M : MenuControls> menuScreen(

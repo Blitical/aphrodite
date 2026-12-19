@@ -16,7 +16,7 @@ import org.jetbrains.annotations.NotNull;
 ///
 /// - Each [#open(Player)] gives that viewer their own inventory and runs `setup` for them.
 /// - The screen closes, and everything created for it stops, when the viewer closes it, opens something else or logs
-///   out.
+///   out. [Pushing](dev.blitical.aphrodite.flow.ScreenNavigator#push(Screen)) a screen over it only pauses it.
 ///
 /// ```java
 /// InventoryScreen counter = InventoryScreen.chest(3, Component.text("Counter"), ui -> {

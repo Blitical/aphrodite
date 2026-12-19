@@ -4,8 +4,10 @@
 |----------------------------|--------------------------------------------------------------------------|
 | `api`                      | Public API. Compile against this.                                        |
 | `core`                     | Implementation. Shade this to run Aphrodite inside your own plugin.      |
+| `kotlin`                   | Kotlin DSL over the API: screens, items, signals and ticks.              |
+| `kotlin-coroutines`        | Coroutines on screen threads, suspend resources and awaits.              |
 | `plugin`                   | The standalone Aphrodite plugin (API + core shaded in).                  |
-| `testkit`                  | In-game testing plugin (`/testkit`) and the Paper test server.            |
+| `testkit`                  | In-game testing plugin (`/testkit`) and the Paper test server.           |
 
 Versions: project/platform in `gradle.properties`, dependencies and plugins in `gradle/libs.versions.toml`.
 
@@ -14,11 +16,11 @@ Versions: project/platform in `gradle.properties`, dependencies and plugins in `
 ```
 ./gradlew build                        # build everything; plugin jars land in */build/libs
 ./gradlew test                         # JUnit tests (src/test/java in each module)
-./gradlew :testkit:runServer          # Paper test server with Aphrodite and the TestKit
-./gradlew publishToMavenLocal          # publish api and core to ~/.m2
+./gradlew :testkit:runServer           # Paper test server with Aphrodite and the TestKit
+./gradlew publishToMavenLocal          # publish api, core and the Kotlin modules to ~/.m2
 ```
 
-IntelliJ run configurations for these are in `.run/`.
+IntelliJ run configurations for building and the test server are in `.run/`.
 
 ## Using Aphrodite from another plugin
 

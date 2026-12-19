@@ -11,8 +11,7 @@ import org.jetbrains.annotations.NotNull;
 /// Where a child layer sits in a [GroupLayer], and the handle to change it.
 ///
 /// Every real change bumps the group's layout version, which **rebuilds its coverage**. Setting what is already set
-/// rebuilds nothing. Fields are owning-thread only;
-/// changes from other threads are queued.
+/// rebuilds nothing. Fields are owning-thread only; changes from other threads are queued.
 public final class Placement<C> implements LayerHandle {
 
     private static final @NotNull Signal<Boolean> SHOWN = Signal.constant(true);

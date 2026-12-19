@@ -7,7 +7,8 @@ import org.jetbrains.annotations.NotNull;
 
 /// Sent to a screen **just before it closes**, while its elements are still alive.
 ///
-/// - Fires when the viewer closes the screen, opens another one, or logs out. [#reason()] tells which.
+/// - Fires however it closes: the viewer closing it, another screen opening over it, logging out, and more.
+///   [#reason()] tells which.
 /// - **It can't stop the close.** Build your own "are you sure?" screen if you need one.
 ///
 /// ```java

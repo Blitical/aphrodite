@@ -16,8 +16,8 @@ import org.jetbrains.annotations.NotNull;
 /// - Showing it again **wipes what the player typed** since they last clicked a button, because the game only sends
 ///   fields with a click. Dialogs with fields that change on their own can [refresh only after a
 ///   click](Builder#refreshOnlyAfterClicks()) instead.
-/// - It closes when the player clicks the exit button or presses Escape, dies or leaves, when something else opens
-///   over it, or with [DialogCanvas#close()].
+/// - It closes when the player clicks the exit button or presses Escape, dies, changes world or leaves, when
+///   something else opens over it, or with [DialogCanvas#close()].
 /// - It stacks with inventory screens: either can push the other, see [dev.blitical.aphrodite.flow.ScreenNavigator].
 /// - **The game never says when another plugin shows its own dialog over it, or clears it.** Aphrodite still counts
 ///   it as open then, and shows it again on its next change. Close it with [Dialogs#close(Player)] before showing

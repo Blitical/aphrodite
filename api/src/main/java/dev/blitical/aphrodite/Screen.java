@@ -3,7 +3,7 @@ package dev.blitical.aphrodite;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
-/// Something a player can **open**: an inventory screen today, dialogs and chat screens later.
+/// Something a player can **open**: an inventory screen, a dialog, or a screen drawn on their hotbar.
 ///
 /// - A screen is a reusable description. **Create it once, open it for as many players as you like.**
 /// - Each open runs the screen's setup for that viewer, so state created there belongs to them.

@@ -8,8 +8,8 @@ import org.jetbrains.annotations.Nullable;
 
 /// Turns fields into **what the game shows**, and what the player entered **back into their signals**.
 ///
-/// The client can send anything, so entered values are checked like the game would: text is cut to its length,
-/// sliders kept in range, and unknown choices ignored.
+/// The client can send anything, so entered values are checked like the game would: text is cut to its lines and
+/// length, sliders kept in range and on their steps, and unknown choices ignored.
 final class DialogInputs {
 
     private DialogInputs() {

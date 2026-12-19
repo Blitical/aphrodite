@@ -5,7 +5,7 @@ import java.util.Objects;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
-/// Sent to a screen that **can't be closed right now** when the player tried to close it. The screen opens again.
+/// Sent to a screen that **can't be closed right now** when the player tried to close it. It stays open.
 ///
 /// Use it to tell the player why, like with an action bar message.
 ///

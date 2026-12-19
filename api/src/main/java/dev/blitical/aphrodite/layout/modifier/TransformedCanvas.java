@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 /// The canvas a rotated or flipped pane draws on: **cells are moved, never their content**.
 ///
 /// - Nested panes are transformed too, so a pane written without knowing about rotation still turns correctly.
-/// - [CellHandler]s get cells in the pane's own coordinates.
+/// - [dev.blitical.aphrodite.layout.CellHandler]s get cells in the pane's own coordinates.
 final class TransformedCanvas<C> extends ForwardingCanvas<C> {
 
     private final @NotNull Transform transform;
