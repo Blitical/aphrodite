@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.core.packet;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.netty.channel.ChannelHelper;
+import com.github.retrooper.packetevents.protocol.item.HashedStack;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
@@ -16,6 +17,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWi
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.kyori.adventure.text.Component;
@@ -88,6 +90,7 @@ final class WindowPackets {
         PacketTypeCommon type = event.getPacketType();
         if (type == PacketType.Play.Client.CLICK_WINDOW) {
             WrapperPlayClientClickWindow packet = new WrapperPlayClientClickWindow(event);
+            redrawClicked(event.getUser(), player, packet);
             // Drag steps fire no click event of their own.
             if (packet.getWindowClickType() == WrapperPlayClientClickWindow.WindowClickType.QUICK_CRAFT) {
                 return;
@@ -130,6 +133,46 @@ final class WindowPackets {
             inWindowOrder(event.getUser(), window::opened);
         }
         windows.put(player, new TrackedWindow(packet.getContainerId(), packet.getType(), title, 0));
+    }
+
+    /// The client already shows what it expects the click to do, and the server only corrects slots where its real
+    /// items differ from that. So the drawn-over slots a click touched are drawn again, or the player's real items
+    /// would show through. **Network thread.**
+    private void redrawClicked(@NotNull User user, @NotNull UUID player,
+            @NotNull WrapperPlayClientClickWindow packet) {
+        BoundWindow window = bound.get(player);
+        OverlayCells cells = window == null ? null : window.overlayCells();
+        if (cells == null || packet.getWindowId() != window.containerId()) {
+            return;
+        }
+        long touched = cellBit(cells, packet.getSlot());
+        Map<Integer, Optional<HashedStack>> changed = packet.getHashedSlots();
+        if (changed != null) {
+            for (int rawSlot : changed.keySet()) {
+                touched |= cellBit(cells, rawSlot);
+            }
+        }
+        if (touched == 0) {
+            return;
+        }
+        long redrawn = touched;
+        // Whatever the server answers about these slots is drawn over too, so the order doesn't matter.
+        inWindowOrder(user, () -> {
+            TrackedWindow shown = windows.get(player);
+            if (!window.isActive() || shown == null) {
+                return;
+            }
+            for (long left = redrawn; left != 0; left &= left - 1) {
+                int cell = Long.numberOfTrailingZeros(left);
+                user.sendPacketSilently(new WrapperPlayServerSetSlot(shown.containerId(), shown.stateId(),
+                        cells.rawSlot(cell), cells.at(cell)));
+            }
+        });
+    }
+
+    private static long cellBit(@NotNull OverlayCells cells, int rawSlot) {
+        int cell = cells.cellOfRawSlot(rawSlot);
+        return cell < 0 ? 0 : 1L << cell;
     }
 
     private void onClientClose(@NotNull PacketReceiveEvent event, @NotNull UUID player) {
