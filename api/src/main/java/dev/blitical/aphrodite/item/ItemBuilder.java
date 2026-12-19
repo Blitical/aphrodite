@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.item;
 import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.inventory.Item;
 import dev.blitical.aphrodite.inventory.ItemCell;
+import io.papermc.paper.datacomponent.DataComponentBuilder;
 import io.papermc.paper.datacomponent.DataComponentType;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.CustomModelData;
@@ -17,15 +18,20 @@ import java.util.function.Consumer;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentLike;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.Style;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Color;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataContainer;
 import org.jetbrains.annotations.NotNull;
 
 /// Builds an [ItemStack] **in one readable chain**.
 ///
-/// - Names and lore **aren't italic** unless you make them so, unlike Minecraft's default for custom names.
+/// - Names and lore are **white and not italic** unless you style them, unlike Minecraft's purple italic default.
+///   Pass `false` first, like `name(false, text)`, to keep Minecraft's default instead.
 /// - Each call edits the same builder; [#build()] hands out **a fresh copy** every time, so one builder can make many
 ///   items.
 /// - Not thread-safe: build on one thread, then share the built items.
@@ -38,6 +44,9 @@ import org.jetbrains.annotations.NotNull;
 ///         .build();
 /// ```
 public final class ItemBuilder {
+
+    private static final @NotNull Style PLAIN = Style.style(NamedTextColor.WHITE,
+            TextDecoration.ITALIC.withState(false));
 
     private @NotNull ItemStack item;
 
@@ -66,33 +75,61 @@ public final class ItemBuilder {
         return new ItemBuilder(item);
     }
 
-    /// Replaces the name. **Not italic** unless `name` says so.
+    /// Replaces the name. **White and not italic** unless `name` says otherwise.
     public @NotNull ItemBuilder name(@NotNull ComponentLike name) {
-        item.setData(DataComponentTypes.CUSTOM_NAME, upright(name));
+        return name(true, name);
+    }
+
+    /// Replaces the name.
+    ///
+    /// @param plain whether it is white and not italic unless `name` says otherwise, instead of purple and italic
+    public @NotNull ItemBuilder name(boolean plain, @NotNull ComponentLike name) {
+        item.setData(DataComponentTypes.CUSTOM_NAME, text(plain, name));
         return this;
     }
 
-    /// Replaces the lore with `lines`. **Not italic** unless a line says so.
+    /// Replaces the lore with `lines`. **White and not italic** unless a line says otherwise.
     public @NotNull ItemBuilder lore(@NotNull ComponentLike @NotNull ... lines) {
-        return lore(Arrays.asList(lines));
+        return lore(true, Arrays.asList(lines));
     }
 
-    /// Replaces the lore with `lines`. **Not italic** unless a line says so.
+    /// Replaces the lore with `lines`.
+    ///
+    /// @param plain whether lines are white and not italic unless they say otherwise, instead of purple and italic
+    public @NotNull ItemBuilder lore(boolean plain, @NotNull ComponentLike @NotNull ... lines) {
+        return lore(plain, Arrays.asList(lines));
+    }
+
+    /// Replaces the lore with `lines`. **White and not italic** unless a line says otherwise.
     public @NotNull ItemBuilder lore(@NotNull List<? extends ComponentLike> lines) {
-        List<Component> upright = new ArrayList<>(lines.size());
+        return lore(true, lines);
+    }
+
+    /// Replaces the lore with `lines`.
+    ///
+    /// @param plain whether lines are white and not italic unless they say otherwise, instead of purple and italic
+    public @NotNull ItemBuilder lore(boolean plain, @NotNull List<? extends ComponentLike> lines) {
+        List<Component> shown = new ArrayList<>(lines.size());
         for (ComponentLike line : lines) {
-            upright.add(upright(line));
+            shown.add(text(plain, line));
         }
-        item.setData(DataComponentTypes.LORE, ItemLore.lore(upright));
+        item.setData(DataComponentTypes.LORE, ItemLore.lore(shown));
         return this;
+    }
+
+    /// Adds `lines` below the current lore. **White and not italic** unless a line says otherwise.
+    public @NotNull ItemBuilder addLore(@NotNull ComponentLike @NotNull ... lines) {
+        return addLore(true, lines);
     }
 
     /// Adds `lines` below the current lore.
-    public @NotNull ItemBuilder addLore(@NotNull ComponentLike @NotNull ... lines) {
+    ///
+    /// @param plain whether lines are white and not italic unless they say otherwise, instead of purple and italic
+    public @NotNull ItemBuilder addLore(boolean plain, @NotNull ComponentLike @NotNull ... lines) {
         ItemLore current = item.getData(DataComponentTypes.LORE);
         List<Component> extended = new ArrayList<>(current == null ? List.of() : current.lines());
         for (ComponentLike line : lines) {
-            extended.add(upright(line));
+            extended.add(text(plain, line));
         }
         item.setData(DataComponentTypes.LORE, ItemLore.lore(extended));
         return this;
@@ -169,13 +206,66 @@ public final class ItemBuilder {
         return this;
     }
 
+    /// Sets the data component `type` to `data`, for anything this builder has no method of its own for.
+    ///
+    /// ```java
+    /// builder.data(DataComponentTypes.MAX_DAMAGE, 50);
+    /// ```
+    public <T> @NotNull ItemBuilder data(DataComponentType.@NotNull Valued<T> type, @NotNull T data) {
+        item.setData(Objects.requireNonNull(type, "type"), Objects.requireNonNull(data, "data"));
+        return this;
+    }
+
+    /// Sets the data component `type` to what `data` builds, like [ItemLore#lore()].
+    public <T> @NotNull ItemBuilder data(DataComponentType.@NotNull Valued<T> type,
+            @NotNull DataComponentBuilder<T> data) {
+        item.setData(Objects.requireNonNull(type, "type"), Objects.requireNonNull(data, "data"));
+        return this;
+    }
+
+    /// Adds the data component `type`, which carries no value, like [DataComponentTypes#GLIDER].
+    public @NotNull ItemBuilder data(DataComponentType.@NotNull NonValued type) {
+        item.setData(Objects.requireNonNull(type, "type"));
+        return this;
+    }
+
     /// Changes the item in ways this builder doesn't cover. `editor` gets **a copy**, which the builder takes over
     /// once `editor` returns, so keeping it changes nothing later.
-    public @NotNull ItemBuilder edit(@NotNull Consumer<? super ItemStack> editor) {
+    public @NotNull ItemBuilder editItem(@NotNull Consumer<? super ItemStack> editor) {
         Objects.requireNonNull(editor, "editor");
         ItemStack working = item.clone();
         editor.accept(working);
         item = working.clone();
+        return this;
+    }
+
+    /// Changes the item's meta, which is saved back once `editor` returns.
+    public @NotNull ItemBuilder editMeta(@NotNull Consumer<? super ItemMeta> editor) {
+        item.editMeta(Objects.requireNonNull(editor, "editor"));
+        return this;
+    }
+
+    /// Changes the item's meta as `type`, like [org.bukkit.inventory.meta.SkullMeta] for heads. It is saved back
+    /// once `editor` returns.
+    ///
+    /// @throws IllegalArgumentException if the item's meta isn't a `type`
+    public <M extends ItemMeta> @NotNull ItemBuilder editMeta(@NotNull Class<M> type,
+            @NotNull Consumer<? super M> editor) {
+        Objects.requireNonNull(type, "type");
+        if (!item.editMeta(type, Objects.requireNonNull(editor, "editor"))) {
+            throw new IllegalArgumentException(item.getType() + " has no " + type.getSimpleName());
+        }
+        return this;
+    }
+
+    /// Changes the data plugins store on the item, like an id to recognise it by later.
+    ///
+    /// ```java
+    /// builder.editPersistentData(data -> data.set(key, PersistentDataType.STRING, "coin"));
+    /// ```
+    public @NotNull ItemBuilder editPersistentData(@NotNull Consumer<? super PersistentDataContainer> editor) {
+        Objects.requireNonNull(editor, "editor");
+        item.editPersistentDataContainer(editor::accept);
         return this;
     }
 
@@ -194,8 +284,13 @@ public final class ItemBuilder {
         return Item.of(item);
     }
 
-    private static @NotNull Component upright(@NotNull ComponentLike text) {
-        return Objects.requireNonNull(text, "text").asComponent()
-                .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
+    private static @NotNull Component text(boolean plain, @NotNull ComponentLike text) {
+        Component shown = Objects.requireNonNull(text, "text").asComponent();
+        return plain ? plain(shown) : shown;
+    }
+
+    /// Wraps `text` in a white, upright parent, which its own colours and decorations still override.
+    private static @NotNull Component plain(@NotNull Component text) {
+        return Component.text().style(PLAIN).append(text).build();
     }
 }
