@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite;
 
+import dev.blitical.aphrodite.dialog.Dialogs;
 import dev.blitical.aphrodite.event.Events;
 import dev.blitical.aphrodite.hotbar.Hotbars;
 import dev.blitical.aphrodite.inventory.Screens;
@@ -37,6 +38,9 @@ public interface Aphrodite {
 
     /// Where screens drawn on the player's hotbar open.
     @NotNull Hotbars hotbars();
+
+    /// Where dialog screens open.
+    @NotNull Dialogs dialogs();
 
     /// Whether [PacketEvents](https://modrinth.com/plugin/packetevents) is installed, enabled and recent enough for
     /// the features that need it.

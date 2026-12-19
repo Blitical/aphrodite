@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core;
 
 import dev.blitical.aphrodite.Aphrodite;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
+import dev.blitical.aphrodite.dialog.Dialogs;
 import dev.blitical.aphrodite.event.Events;
 import dev.blitical.aphrodite.hotbar.Hotbars;
 import dev.blitical.aphrodite.inventory.Screens;
@@ -11,7 +12,7 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 
 record AphroditeCore(@NotNull String version, @NotNull Plugin host, @NotNull Reactive reactive,
-        @NotNull Events events, @NotNull Screens screens, @NotNull Hotbars hotbars,
+        @NotNull Events events, @NotNull Screens screens, @NotNull Hotbars hotbars, @NotNull Dialogs dialogs,
         @NotNull PacketFeatures packetEvents)
         implements Aphrodite {
 
@@ -22,6 +23,7 @@ record AphroditeCore(@NotNull String version, @NotNull Plugin host, @NotNull Rea
         Objects.requireNonNull(events, "events");
         Objects.requireNonNull(screens, "screens");
         Objects.requireNonNull(hotbars, "hotbars");
+        Objects.requireNonNull(dialogs, "dialogs");
         Objects.requireNonNull(packetEvents, "packetEvents");
     }
 

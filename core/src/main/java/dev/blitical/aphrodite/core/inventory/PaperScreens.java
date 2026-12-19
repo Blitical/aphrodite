@@ -120,7 +120,9 @@ public final class PaperScreens implements Screens, ScreenRouter {
         }
     }
 
-    private boolean isHandlingEvent(@NotNull Player viewer) {
+    /// Whether the game is in the middle of an event of `viewer`'s screen window, where changing what they look at is
+    /// unsafe. **Viewer's thread.**
+    public boolean isHandlingEvent(@NotNull Player viewer) {
         InventorySession current = index.find(viewer);
         return current != null && current.isHandlingEvent();
     }
