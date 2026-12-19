@@ -53,6 +53,9 @@ public suspend inline fun RenderContext.awaitClick(
  * - **Cancelled before the push got its turn?** Nothing opens. Once the pushed screen is open, cancelling leaves it
  *   open, and its result is dropped.
  * - **This screen closes first**, like when the player closes the whole stack? The coroutine is cancelled.
+ * - Only works in screens that stack, like inventory screens: elsewhere, like in a hotbar, it throws
+ *   [NoSuchElementException]. Screens that can't be stacked, like hotbars, can't be pushed either, and throw
+ *   [IllegalArgumentException].
  *
  * @return the result, or null if there was none
  */

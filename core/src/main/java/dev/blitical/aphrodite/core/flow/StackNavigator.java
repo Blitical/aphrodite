@@ -58,11 +58,17 @@ public final class StackNavigator implements ScreenNavigator {
             if (owner.isClosed()) {
                 return;
             }
-            boolean opened = starters.start(screen, session.viewer(), session, result -> {
-                if (!owner.isClosed()) {
-                    sink.accept(result);
-                }
-            }, session, true);
+            boolean opened;
+            try {
+                opened = starters.start(screen, session.viewer(), session, result -> {
+                    if (!owner.isClosed()) {
+                        sink.accept(result);
+                    }
+                }, session, true);
+            } catch (RuntimeException exception) {
+                refused.run();
+                throw exception;
+            }
             if (!opened) {
                 refused.run();
             }
@@ -165,7 +171,14 @@ public final class StackNavigator implements ScreenNavigator {
     /// If `target` can't show again, like when another plugin refuses its window, the stack stays as it was: `target`
     /// stays paused, and this screen shows again.
     private void returnTo(@NotNull StackedScreen target) {
-        if (!session.giveWay(false, target::resume)) {
+        boolean resumed;
+        try {
+            resumed = session.giveWay(false, target::resume);
+        } catch (RuntimeException exception) {
+            session.restore();
+            throw exception;
+        }
+        if (!resumed) {
             session.restore();
             return;
         }

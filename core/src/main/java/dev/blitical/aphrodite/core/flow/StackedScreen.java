@@ -12,6 +12,10 @@ import org.jetbrains.annotations.Nullable;
 ///
 /// - Each screen points at the one below. Only the screen on top navigates, see [#ask(Runnable, Runnable)].
 /// - **Paused** means another screen shows over it. Its scope lives on until the player comes back or the stack ends.
+/// - A screen that heard a [dev.blitical.aphrodite.event.lifecycle.ScreenPauseEvent] hears **exactly one**
+///   [dev.blitical.aphrodite.event.lifecycle.ScreenResumeEvent] when it shows again, so waits for a pushed screen
+///   end even when it goes back without a result.
+/// - Its scope provides [dev.blitical.aphrodite.flow.ScreenNavigator#KEY], so its elements can navigate.
 /// - Viewer's thread only.
 public interface StackedScreen {
 
@@ -55,6 +59,9 @@ public interface StackedScreen {
     }
 
     /// Runs `opening`, during which another screen showing over this one **pauses it** instead of ending it.
+    ///
+    /// Once `opening` showed the other screen, this one **must be paused**, even if that screen showed without
+    /// replacing this one by itself, like a dialog over a window.
     ///
     /// @param announce whether this screen hears that it paused, and freezes if it asked to
     /// @return what `opening` returned: whether the other screen shows

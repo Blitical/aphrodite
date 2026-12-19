@@ -182,13 +182,15 @@ final class InventorySession implements StackedScreen, MenuContext, InputHost {
         ScreenGuard<InventorySession> guard = environment.guard();
         SessionIndex index = environment.index();
         Scope scope = reactive.rootScope(reactive.domain(viewer));
+        InventorySession session = null;
         try {
-            InventorySession session = new InventorySession(viewer, scope, environment, screen, parent, resultSink);
+            session = new InventorySession(viewer, scope, environment, screen, parent, resultSink);
+            InventorySession tracked = session;
             guard.track(session);
             scope.onCleanup(() -> {
                 // While shutting down, the session stays findable until its window really closed.
-                if (guard.scopeEnded(session)) {
-                    index.remove(session);
+                if (guard.scopeEnded(tracked)) {
+                    index.remove(tracked);
                 }
             });
 
@@ -196,13 +198,13 @@ final class InventorySession implements StackedScreen, MenuContext, InputHost {
             Tracker.runUntracked(() -> screen.setup().accept(setupCanvas));
 
             // A live title still waiting for a value from another domain opens with the fixed title, then follows.
-            scope.effect(session::followTitle);
-            scope.effect(session::followLock);
+            scope.effect(tracked::followTitle);
+            scope.effect(tracked::followLock);
             session.shownTitle = session.wantedTitle;
             session.window.create(session.shownTitle);
             for (int slot = 0; slot < session.size; slot++) {
                 int committedSlot = slot;
-                scope.effect(() -> session.commit(committedSlot));
+                scope.effect(() -> tracked.commit(committedSlot));
             }
 
             index.opening(session);
@@ -229,11 +231,31 @@ final class InventorySession implements StackedScreen, MenuContext, InputHost {
             }
             return true;
         } catch (RuntimeException exception) {
-            scope.close();
-            if (displaced != null) {
-                displaced.restore();
-            }
+            abandonOpening(session, scope, displaced, exception);
             throw exception;
+        }
+    }
+
+    /// Undoes an opening that threw, so the screen it displaced shows again **even if cleaning up throws too**.
+    private static void abandonOpening(@Nullable InventorySession session, @NotNull Scope scope,
+            @Nullable StackedScreen displaced, @NotNull RuntimeException failure) {
+        try {
+            if (session != null) {
+                session.windowPackets.hidden();
+                session.environment.index().remove(session);
+                session.window.clear();
+            }
+            scope.close();
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
+        } finally {
+            if (displaced != null) {
+                try {
+                    displaced.restore();
+                } catch (RuntimeException restoring) {
+                    failure.addSuppressed(restoring);
+                }
+            }
         }
     }
 
@@ -421,7 +443,12 @@ final class InventorySession implements StackedScreen, MenuContext, InputHost {
         pausing = true;
         pausingSilently = !announce;
         try {
-            return opening.getAsBoolean();
+            boolean shown = opening.getAsBoolean();
+            if (shown && !paused && !isClosed() && window.isShowing()) {
+                // Something showed without a window of its own, like a dialog, so this window steps aside by itself.
+                viewer.closeInventory(InventoryCloseEvent.Reason.OPEN_NEW);
+            }
+            return shown;
         } finally {
             pausing = false;
             pausingSilently = false;
@@ -461,7 +488,21 @@ final class InventorySession implements StackedScreen, MenuContext, InputHost {
         SessionIndex index = environment.index();
         index.opening(this);
         shownTitle = wantedTitle;
-        if (!reopenWindow()) {
+        boolean shown;
+        try {
+            shown = reopenWindow();
+        } catch (RuntimeException exception) {
+            index.remove(this);
+            if (!isClosed()) {
+                window.detach();
+                window.clear();
+                if (frozen) {
+                    gate.pause();
+                }
+            }
+            throw exception;
+        }
+        if (!shown) {
             index.remove(this);
             if (!isClosed()) {
                 window.detach();
