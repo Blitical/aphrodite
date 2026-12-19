@@ -2,6 +2,7 @@ package dev.blitical.aphrodite.core.inventory;
 
 import dev.blitical.aphrodite.inventory.InventoryScreen;
 import dev.blitical.aphrodite.inventory.flow.ScreenNavigator;
+import dev.blitical.aphrodite.reactive.Scope;
 import java.util.Objects;
 import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
@@ -37,16 +38,37 @@ final class SessionNavigator implements ScreenNavigator {
     public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type,
             @NotNull Consumer<? super R> onResult) {
         Objects.requireNonNull(screen, "screen");
-        Objects.requireNonNull(type, "type");
-        Objects.requireNonNull(onResult, "onResult");
-        pushWith(screen, result -> {
-            if (type.isInstance(result)) {
-                onResult.accept(type.cast(result));
-            } else {
-                session.scope().domain().report(new ClassCastException("A screen finished with a "
-                        + result.getClass().getName() + ", but the screen below expected a " + type.getName()));
+        pushWith(screen, typed(type, onResult));
+    }
+
+    @Override
+    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type, @NotNull Scope owner,
+            @NotNull Consumer<? super R> onResult, @NotNull Runnable onRefused) {
+        Objects.requireNonNull(screen, "screen");
+        Objects.requireNonNull(owner, "owner");
+        Objects.requireNonNull(onRefused, "onRefused");
+        Consumer<Object> sink = typed(type, onResult);
+        Runnable refused = () -> {
+            if (!owner.isClosed()) {
+                onRefused.run();
             }
-        });
+        };
+
+        ensurePushable();
+        session.ask(() -> {
+            if (owner.isClosed()) {
+                return;
+            }
+            boolean opened = InventorySession.open(session.environment(), screen, session.viewer(), session,
+                    result -> {
+                        if (!owner.isClosed()) {
+                            sink.accept(result);
+                        }
+                    }, session, true);
+            if (!opened) {
+                refused.run();
+            }
+        }, refused);
     }
 
     @Override
@@ -106,12 +128,29 @@ final class SessionNavigator implements ScreenNavigator {
     }
 
     private void pushWith(@NotNull InventoryScreen screen, @Nullable Consumer<Object> resultSink) {
+        ensurePushable();
+        session.navigate(() -> InventorySession.open(session.environment(), screen, session.viewer(), session,
+                resultSink, session, true));
+    }
+
+    private void ensurePushable() {
         ensureOwnerThread();
         if (session.depth() + 1 >= MAX_DEPTH) {
             throw new IllegalStateException("At most " + MAX_DEPTH + " screens can be stacked");
         }
-        session.navigate(() -> InventorySession.open(session.environment(), screen, session.viewer(), session,
-                resultSink, session, true));
+    }
+
+    private <R> @NotNull Consumer<Object> typed(@NotNull Class<R> type, @NotNull Consumer<? super R> onResult) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(onResult, "onResult");
+        return result -> {
+            if (type.isInstance(result)) {
+                onResult.accept(type.cast(result));
+            } else {
+                session.scope().domain().report(new ClassCastException("A screen finished with a "
+                        + result.getClass().getName() + ", but the screen below expected a " + type.getName()));
+            }
+        };
     }
 
     private void backNow() {

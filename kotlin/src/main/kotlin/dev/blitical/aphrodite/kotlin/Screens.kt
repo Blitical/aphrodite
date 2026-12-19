@@ -47,7 +47,7 @@ public inline fun screen(
     kind: MenuKind<*>,
     title: Component,
     options: ScreenOptionsScope.() -> Unit = {},
-    noinline setup: InventoryCanvas.() -> Unit,
+    noinline setup: @AphroditeDsl InventoryCanvas.() -> Unit,
 ): InventoryScreen {
     val builder = InventoryScreen.builder(kind).title(title).setup(setup)
     return ScreenOptionsScope().apply(options).applyTo(builder).build()
@@ -64,7 +64,7 @@ public inline fun <M : MenuControls> menuScreen(
     kind: MenuKind<M>,
     title: Component,
     options: ScreenOptionsScope.() -> Unit = {},
-    noinline setup: InventoryCanvas.(controls: M) -> Unit,
+    noinline setup: @AphroditeDsl InventoryCanvas.(controls: M) -> Unit,
 ): InventoryScreen {
     val builder = InventoryScreen.builder(kind).title(title).setup(kind) { canvas, controls -> canvas.setup(controls) }
     return ScreenOptionsScope().apply(options).applyTo(builder).build()
@@ -75,5 +75,5 @@ public inline fun chest(
     rows: Int,
     title: Component,
     options: ScreenOptionsScope.() -> Unit = {},
-    noinline setup: InventoryCanvas.() -> Unit,
+    noinline setup: @AphroditeDsl InventoryCanvas.() -> Unit,
 ): InventoryScreen = screen(MenuKind.chest(rows), title, options, setup)

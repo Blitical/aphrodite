@@ -55,6 +55,17 @@ public interface ScreenNavigator {
     /// @throws IllegalStateException if [#MAX_DEPTH] screens are stacked already, or if called from another thread
     <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type, @NotNull Consumer<? super R> onResult);
 
+    /// Like [#push(InventoryScreen, Class, Consumer)], **tied to `owner`**, and tells you when the push fails.
+    ///
+    /// - **`owner` closed before the push got its turn?** Nothing opens.
+    /// - **`owner` closed before the result came?** The result is dropped.
+    /// - `onRefused` runs if `screen` couldn't be pushed: this screen was busy navigating, or another plugin refused
+    ///   the window. It doesn't run once `owner` closed.
+    ///
+    /// @throws IllegalStateException if [#MAX_DEPTH] screens are stacked already, or if called from another thread
+    <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type, @NotNull Scope owner,
+            @NotNull Consumer<? super R> onResult, @NotNull Runnable onRefused);
+
     /// Closes this screen and brings back the one below. Without one, it just closes.
     ///
     /// @throws IllegalStateException if called from another thread

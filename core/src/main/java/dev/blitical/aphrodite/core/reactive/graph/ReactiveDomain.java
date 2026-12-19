@@ -58,6 +58,15 @@ public abstract class ReactiveDomain implements Domain {
         tryExecute(task);
     }
 
+    @Override
+    public final void execute(@NotNull Runnable task, @NotNull Runnable dropped) {
+        Objects.requireNonNull(task, "task");
+        Objects.requireNonNull(dropped, "dropped");
+        if (retired.get() || !submit(task, dropped)) {
+            dropped.run();
+        }
+    }
+
     /// Like [#execute(Runnable)], but tells you whether the task was accepted.
     ///
     /// Tasks are **refused** once the domain retired, or when its scheduler stops accepting work.
@@ -177,6 +186,15 @@ public abstract class ReactiveDomain implements Domain {
     ///
     /// @return whether the scheduler accepted the task
     protected abstract boolean submit(@NotNull Runnable task);
+
+    /// Like [#submit(Runnable)], and runs `dropped` if the scheduler **accepted `task` but later drops it**.
+    ///
+    /// Schedulers that never drop accepted tasks can keep this default.
+    ///
+    /// @return whether the scheduler accepted the task
+    protected boolean submit(@NotNull Runnable task, @NotNull Runnable dropped) {
+        return submit(task);
+    }
 
     /// Hands `task` to the owning thread's scheduler, to run after `delayTicks` ticks (at least 1).
     ///

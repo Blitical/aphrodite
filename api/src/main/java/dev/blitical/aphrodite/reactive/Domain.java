@@ -18,6 +18,12 @@ public interface Domain {
     /// **Retired domains drop tasks.** An entity's domain retires when the entity is removed.
     void execute(@NotNull Runnable task);
 
+    /// Like [#execute(Runnable)], but **runs `dropped` instead** if the domain drops `task`.
+    ///
+    /// - `dropped` may run on **any thread**, right away or once the domain retires.
+    /// - Exactly one of the two runs, unless the server shuts down first.
+    void execute(@NotNull Runnable task, @NotNull Runnable dropped);
+
     /// Runs `task` on the owning thread **after `delayTicks` ticks**.
     ///
     /// - Close the returned [Timer] to cancel it.

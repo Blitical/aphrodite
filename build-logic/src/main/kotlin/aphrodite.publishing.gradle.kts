@@ -5,7 +5,10 @@ plugins {
 
 java {
     withSourcesJar()
-    withJavadocJar()
+    // Javadoc can't read Kotlin, so a Kotlin module would publish an empty jar. Its sources jar holds the docs.
+    if (!pluginManager.hasPlugin("org.jetbrains.kotlin.jvm")) {
+        withJavadocJar()
+    }
 }
 
 publishing {

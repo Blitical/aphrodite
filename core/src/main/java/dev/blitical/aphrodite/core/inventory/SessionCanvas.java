@@ -4,6 +4,7 @@ import dev.blitical.aphrodite.core.canvas.CanvasContext;
 import dev.blitical.aphrodite.core.canvas.CanvasSession;
 import dev.blitical.aphrodite.core.reactive.ForwardingScope;
 import dev.blitical.aphrodite.element.Element;
+import dev.blitical.aphrodite.element.RenderContext;
 import dev.blitical.aphrodite.event.DeliveryHandler;
 import dev.blitical.aphrodite.event.ListenOptions;
 import dev.blitical.aphrodite.inventory.InventoryCanvas;
@@ -16,6 +17,7 @@ import dev.blitical.aphrodite.layout.Canvas;
 import dev.blitical.aphrodite.layout.LayerHandle;
 import dev.blitical.aphrodite.layout.Pane;
 import dev.blitical.aphrodite.layout.Position;
+import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -116,6 +118,17 @@ final class SessionCanvas extends ForwardingScope implements InventoryCanvas {
     public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type,
             @NotNull Consumer<? super R> onResult) {
         session.navigator().push(screen, type, onResult);
+    }
+
+    @Override
+    public <R> void push(@NotNull InventoryScreen screen, @NotNull Class<R> type, @NotNull Scope owner,
+            @NotNull Consumer<? super R> onResult, @NotNull Runnable onRefused) {
+        session.navigator().push(screen, type, owner, onResult, onRefused);
+    }
+
+    @Override
+    public @NotNull RenderContext branch() {
+        return canvas.branch();
     }
 
     @Override

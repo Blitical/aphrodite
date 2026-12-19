@@ -52,6 +52,14 @@ final class EntityDomain extends ReactiveDomain {
     }
 
     @Override
+    protected boolean submit(@NotNull Runnable task, @NotNull Runnable dropped) {
+        return plugin.isEnabled() && entity.getScheduler().run(plugin, ignored -> task.run(), () -> {
+            retireWithEntity();
+            dropped.run();
+        }) != null;
+    }
+
+    @Override
     protected @Nullable Timer submitLater(@NotNull Runnable task, long delayTicks) {
         if (!plugin.isEnabled()) {
             return null;

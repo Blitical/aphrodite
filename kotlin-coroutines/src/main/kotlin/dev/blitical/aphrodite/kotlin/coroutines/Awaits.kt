@@ -8,13 +8,13 @@ import dev.blitical.aphrodite.inventory.InventoryCanvas
 import dev.blitical.aphrodite.inventory.InventoryClick
 import dev.blitical.aphrodite.inventory.InventoryScreen
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
 /**
  * Waits for the **next event of type `E`** that `accepts` lets through, and consumes it. Other events travel on.
  *
  * - Call it from a coroutine on the screen's thread, like one from [launch].
  * - The listener goes away once it has its event, or the coroutine is cancelled.
+ * - **This render closes first?** The coroutine is cancelled.
  *
  * ```kotlin
  * ui.launch {
@@ -29,17 +29,14 @@ public suspend inline fun <reified E : Any> RenderContext.awaitEvent(
 @PublishedApi
 internal suspend fun <E : Any> RenderContext.awaitEvent(type: Class<E>, accepts: (E) -> Boolean): E =
     suspendCancellableCoroutine { continuation ->
-        val branch = branch()
-        branch.on(type, EventHandler { event ->
-            if (!continuation.isActive || !accepts(event)) {
+        val wait = Wait(branch(), continuation)
+        wait.branch.on(type, EventHandler { event ->
+            if (wait.isSettled || !accepts(event)) {
                 return@EventHandler Propagation.PASS
             }
-            branch.close()
-            // Resumed after the event finished travelling, so the coroutine never runs inside a handler.
-            domain().execute { continuation.resume(event) }
+            wait.settle(event)
             Propagation.CONSUME
         })
-        continuation.invokeOnCancellation { domain().execute(branch::close) }
     }
 
 /** Waits for the next click aimed at this render that `accepts` lets through. */
@@ -50,11 +47,13 @@ public suspend inline fun RenderContext.awaitClick(
 /**
  * Pushes `screen` on top of this one, and waits until it **finishes with a result of type `R`**.
  *
- * - If another plugin refuses the pushed screen, this screen shows again, and the wait ends with null.
- * - If this screen can't navigate right now, like while another push is under way, the wait lasts until the
- *   coroutine is cancelled. Push from a coroutine started by a click to avoid that.
+ * - **Ends with null** if the pushed screen goes back without a result, if this screen was busy navigating, or if
+ *   another plugin refused the pushed screen.
+ * - **Cancelled before the push got its turn?** Nothing opens. Once the pushed screen is open, cancelling leaves it
+ *   open, and its result is dropped.
+ * - **This screen closes first**, like when the player closes the whole stack? The coroutine is cancelled.
  *
- * @return the result, or null if the pushed screen went back without one
+ * @return the result, or null if there was none
  */
 public suspend inline fun <reified R : Any> InventoryCanvas.awaitResult(screen: InventoryScreen): R? =
     awaitResult(screen, R::class.java)
@@ -62,23 +61,16 @@ public suspend inline fun <reified R : Any> InventoryCanvas.awaitResult(screen: 
 @PublishedApi
 internal suspend fun <R : Any> InventoryCanvas.awaitResult(screen: InventoryScreen, type: Class<R>): R? =
     suspendCancellableCoroutine { continuation ->
-        val branch = branch()
-        fun settle(result: R?) {
-            if (continuation.isActive) {
-                branch.close()
-                domain().execute { continuation.resume(result) }
-            }
-        }
+        val wait = Wait<R?>(branch(), continuation)
         // The result arrives before this screen resumes, so resuming without one means there was none.
-        branch.on(ScreenResumeEvent::class.java, EventHandler { _ ->
-            settle(null)
+        wait.branch.on(ScreenResumeEvent::class.java, EventHandler { _ ->
+            wait.settle(null)
             Propagation.PASS
         })
         try {
-            push(screen, type) { result -> settle(result) }
+            push(screen, type, wait.branch, { result -> wait.settle(result) }, { wait.settle(null) })
         } catch (failure: RuntimeException) {
-            branch.close()
+            wait.abandon()
             throw failure
         }
-        continuation.invokeOnCancellation { domain().execute(branch::close) }
     }

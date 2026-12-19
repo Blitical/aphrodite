@@ -65,6 +65,12 @@ public class MountContext extends ForwardingScope implements RenderContext {
         }
     }
 
+    /// A branch with **its own subscriptions**, which end when it closes instead of lingering until this one does.
+    @Override
+    public @NotNull RenderContext branch() {
+        return new MountContext(child(), environment, handlers, activity);
+    }
+
     public final @NotNull LayerActivity activity() {
         return activity;
     }

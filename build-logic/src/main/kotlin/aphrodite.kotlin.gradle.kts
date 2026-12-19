@@ -1,8 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    id("aphrodite.publishing")
+    // Applied first, so publishing sees a Kotlin module and leaves out the javadoc jar.
     id("org.jetbrains.kotlin.jvm")
+    id("aphrodite.publishing")
 }
 
 val javaVersion = providers.gradleProperty("javaVersion")

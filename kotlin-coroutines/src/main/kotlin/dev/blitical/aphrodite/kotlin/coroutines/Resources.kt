@@ -14,6 +14,7 @@ import kotlin.coroutines.CoroutineContext
  *
  * - `load` runs in `context`, off the scope's thread unless told otherwise.
  * - It is cancelled when the scope closes.
+ * - **Signals read inside `load` aren't followed**, since it runs elsewhere. Read them in `input` instead.
  * - Named apart from [Scope.resource], which takes a `CompletableFuture` and would win the call otherwise.
  *
  * ```kotlin
@@ -23,8 +24,25 @@ import kotlin.coroutines.CoroutineContext
 public fun <T : Any> Scope.suspendResource(
     context: CoroutineContext = Dispatchers.Default,
     load: suspend CoroutineScope.() -> T,
+): Signal<Resource<T>> = suspendResource({ }, context) { load() }
+
+/**
+ * Like the other `suspendResource`, but **loads again whenever a signal read in `input` changes**.
+ *
+ * - `input` runs on the scope's thread, so it can read signals. What it returns is handed to `load`.
+ * - A load still running when the input changes is cancelled.
+ *
+ * ```kotlin
+ * val page = ui.suspendResource({ pageNumber.get() }) { number -> api.fetchPage(number) }
+ * ```
+ */
+public fun <I, T : Any> Scope.suspendResource(
+    input: () -> I,
+    context: CoroutineContext = Dispatchers.Default,
+    load: suspend CoroutineScope.(I) -> T,
 ): Signal<Resource<T>> = resource {
-    val loading = CoroutineScope(context).future(block = load)
+    val wanted = input()
+    val loading = CoroutineScope(context).future { load(wanted) }
     onCleanup { loading.cancel(false) }
     loading
 }

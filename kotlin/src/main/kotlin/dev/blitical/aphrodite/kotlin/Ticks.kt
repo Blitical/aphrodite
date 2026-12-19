@@ -17,9 +17,11 @@ public value class Ticks(public val count: Long) : Comparable<Ticks> {
         require(count >= 0) { "Ticks can't be negative, got $count" }
     }
 
-    public operator fun plus(other: Ticks): Ticks = Ticks(count + other.count)
+    /** @throws ArithmeticException if the sum overflows a `long` */
+    public operator fun plus(other: Ticks): Ticks = Ticks(Math.addExact(count, other.count))
 
-    public operator fun times(factor: Int): Ticks = Ticks(count * factor)
+    /** @throws ArithmeticException if the product overflows a `long` */
+    public operator fun times(factor: Int): Ticks = Ticks(Math.multiplyExact(count, factor.toLong()))
 
     override fun compareTo(other: Ticks): Int = count.compareTo(other.count)
 
