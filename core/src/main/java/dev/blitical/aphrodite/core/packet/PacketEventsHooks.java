@@ -51,6 +51,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     private final @NotNull Map<UUID, Recipes> recipes = new ConcurrentHashMap<>();
     private final @NotNull Map<UUID, IntConsumer> buttons = new ConcurrentHashMap<>();
     private final @NotNull WindowPackets windows;
+    private final @NotNull HotbarPackets hotbars = new HotbarPackets();
     private final @NotNull PacketListenerCommon listener;
 
     PacketEventsHooks(@NotNull Plugin host) {
@@ -114,6 +115,15 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
     }
 
     @Override
+    public @NotNull Hotbar drawHotbar(@NotNull Player viewer, @NotNull HotbarUses uses) {
+        User user = PacketEvents.getAPI().getPlayerManager().getUser(viewer);
+        if (user == null) {
+            throw new IllegalStateException(viewer.getName() + " has no PacketEvents connection");
+        }
+        return hotbars.draw(user, viewer.getUniqueId(), viewer.getInventory().getHeldItemSlot(), uses);
+    }
+
+    @Override
     public boolean clickedStale(@NotNull Player viewer, int containerId, int rawSlot) {
         return windows.clickedStale(viewer.getUniqueId(), containerId, rawSlot);
     }
@@ -169,6 +179,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
                 return;
             }
             windows.onSend(event, id);
+            hotbars.onSend(event, id);
             if (event.getPacketType() == PacketType.Play.Server.DECLARE_RECIPES) {
                 WrapperPlayServerDeclareRecipes packet = new WrapperPlayServerDeclareRecipes(event);
                 recipes.put(id, new Recipes(copy(packet.getItemSets()), copy(packet.getStonecutterRecipes())));
@@ -182,6 +193,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
                 return;
             }
             windows.onReceive(event, id);
+            hotbars.onReceive(event, id);
             if (event.getPacketType() != PacketType.Play.Client.CLICK_WINDOW_BUTTON) {
                 return;
             }
@@ -204,6 +216,7 @@ final class PacketEventsHooks implements PacketHooks, AutoCloseable {
                 recipes.remove(id);
                 buttons.remove(id);
                 windows.forget(id);
+                hotbars.forget(id);
             }
         }
 

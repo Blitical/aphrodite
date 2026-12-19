@@ -4,7 +4,8 @@ import dev.blitical.aphrodite.core.layout.Transparency;
 import dev.blitical.aphrodite.inventory.ItemCell;
 import org.jetbrains.annotations.NotNull;
 
-enum ItemCellTransparency implements Transparency<ItemCell> {
+/// How an [ItemCell] canvas tells a cell that lets the layers below show through.
+public enum ItemCellTransparency implements Transparency<ItemCell> {
     INSTANCE;
 
     @Override

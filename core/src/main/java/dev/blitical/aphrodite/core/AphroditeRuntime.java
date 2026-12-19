@@ -3,6 +3,7 @@ package dev.blitical.aphrodite.core;
 import dev.blitical.aphrodite.Aphrodite;
 import dev.blitical.aphrodite.AphroditeProvider;
 import dev.blitical.aphrodite.core.event.bridge.EventHub;
+import dev.blitical.aphrodite.core.hotbar.PaperHotbars;
 import dev.blitical.aphrodite.core.inventory.PaperScreens;
 import dev.blitical.aphrodite.core.inventory.flow.CloseLock;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
@@ -30,15 +31,18 @@ public final class AphroditeRuntime implements AutoCloseable {
     private final @NotNull Aphrodite aphrodite;
     private final @NotNull PaperReactive reactive;
     private final @NotNull PaperScreens screens;
+    private final @NotNull PaperHotbars hotbars;
     private final @NotNull EventHub events;
     private final @NotNull PacketFeatures packets;
     private final @NotNull AtomicBoolean closed = new AtomicBoolean();
 
     private AphroditeRuntime(@NotNull Aphrodite aphrodite, @NotNull PaperReactive reactive,
-            @NotNull PaperScreens screens, @NotNull EventHub events, @NotNull PacketFeatures packets) {
+            @NotNull PaperScreens screens, @NotNull PaperHotbars hotbars, @NotNull EventHub events,
+            @NotNull PacketFeatures packets) {
         this.aphrodite = Objects.requireNonNull(aphrodite, "aphrodite");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
         this.screens = Objects.requireNonNull(screens, "screens");
+        this.hotbars = Objects.requireNonNull(hotbars, "hotbars");
         this.events = Objects.requireNonNull(events, "events");
         this.packets = Objects.requireNonNull(packets, "packets");
     }
@@ -51,16 +55,18 @@ public final class AphroditeRuntime implements AutoCloseable {
         PacketEventsProbe packetEvents = new PacketEventsProbe(host);
         PacketFeatures packets = new PacketFeatures(host, packetEvents);
         PaperScreens screens = new PaperScreens(host, reactive, events, packets);
+        PaperHotbars hotbars = new PaperHotbars(host, reactive, packets, screens.mapIds());
         events.routeTo(screens);
         Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive, events, screens,
-                packets);
+                hotbars, packets);
 
         AphroditeProvider.register(aphrodite);
         host.getServer().getServicesManager().register(Aphrodite.class, aphrodite, host, ServicePriority.Normal);
         host.getServer().getPluginManager().registerEvents(screens.listener(), host);
+        host.getServer().getPluginManager().registerEvents(hotbars.listener(), host);
         registerPermissions(host.getServer().getPluginManager());
         BootBanner.print(host, (System.nanoTime() - started) / 1_000_000, packetEvents.state());
-        return new AphroditeRuntime(aphrodite, reactive, screens, events, packets);
+        return new AphroditeRuntime(aphrodite, reactive, screens, hotbars, events, packets);
     }
 
     /// Declares Aphrodite's permissions **as off for everyone, operators included**, unless a plugin declared them.
@@ -81,6 +87,8 @@ public final class AphroditeRuntime implements AutoCloseable {
             return;
         }
 
+        hotbars.shutdown();
+        HandlerList.unregisterAll(hotbars.listener());
         // The listener keeps denying clicks on screens that couldn't close yet, so it leaves only after the last one.
         screens.shutdown(() -> HandlerList.unregisterAll(screens.listener()));
         aphrodite.host().getServer().getServicesManager().unregister(Aphrodite.class, aphrodite);

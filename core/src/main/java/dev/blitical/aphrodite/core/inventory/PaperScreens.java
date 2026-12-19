@@ -51,6 +51,11 @@ public final class PaperScreens implements Screens, ScreenRouter {
                 inputs, mapIds, host.getLogger());
     }
 
+    /// The map ids each player's screens share, hotbars included.
+    public @NotNull MapIds mapIds() {
+        return mapIds;
+    }
+
     /// The listener that routes inventory events. Register it once with the host plugin.
     public @NotNull Listener listener() {
         return listener;

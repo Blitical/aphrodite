@@ -1,5 +1,6 @@
 package dev.blitical.aphrodite.core.packet;
 
+import dev.blitical.aphrodite.hotbar.HotbarAction;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
@@ -50,6 +51,12 @@ public interface PacketHooks {
     /// @param colors 128 × 128 map colour ids, row by row. **Sent as they are**, so don't change them afterwards.
     void showMap(@NotNull Player viewer, int mapId, byte @NotNull [] colors);
 
+    /// Starts drawing over `viewer`'s hotbar, showing nothing until [Hotbar#show(int, ItemStack)]. Replaces a hotbar
+    /// drawn before. Viewer's thread only.
+    ///
+    /// @param uses hears each use of the held slot, **on a network thread**
+    @NotNull Hotbar drawHotbar(@NotNull Player viewer, @NotNull HotbarUses uses);
+
     /// Packet work for **one window**, from [#expectWindow(Player)]. Viewer's thread only, unless noted.
     ///
     /// Methods called before the window opened take effect as it opens.
@@ -86,6 +93,30 @@ public interface PacketHooks {
         /// @param ingredients `width` × `height` items, row by row. Null leaves a cell empty.
         void ghostRecipe(int width, int height, @NotNull List<@Nullable ItemStack> ingredients,
                 @NotNull ItemStack result);
+    }
+
+    /// A hotbar drawn over the player's real one, from [#drawHotbar(Player, HotbarUses)]. **Any thread.**
+    ///
+    /// Closing it stops drawing. Send the real items again with [#restoreInventory(Player)].
+    interface Hotbar extends Hook {
+
+        int SLOTS = 9;
+
+        /// Shows `item` in `slot`. Null shows nothing.
+        void show(int slot, @Nullable ItemStack item);
+
+        /// Stops drawing for now, like while a window shows the real items anyway.
+        void pause();
+
+        /// Draws again, sending every slot.
+        void resume();
+    }
+
+    /// Hears the uses of a drawn hotbar's held slot. Only told while it draws.
+    @FunctionalInterface
+    interface HotbarUses {
+
+        void used(int slot, @NotNull HotbarAction action);
     }
 
     /// One registration with [PacketHooks]. Closing twice does nothing.

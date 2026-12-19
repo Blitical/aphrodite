@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.kotlin
 
 import dev.blitical.aphrodite.element.Element
+import dev.blitical.aphrodite.hotbar.HotbarCanvas
 import dev.blitical.aphrodite.inventory.InventoryCanvas
 import dev.blitical.aphrodite.inventory.ItemCell
 import dev.blitical.aphrodite.layout.Canvas
@@ -25,3 +26,8 @@ public operator fun <C : Any> Canvas<C>.set(x: Int, y: Int, element: Element<C>)
 /** Puts `element` in slot `index` at height `z`, so it covers lower layers. */
 public fun InventoryCanvas.slot(index: Int, z: Int, element: () -> Element<ItemCell>): LayerHandle =
     slot(index, element(), z)
+
+/** Draws `element` in hotbar slot `slot`, 0 to 8. */
+public operator fun HotbarCanvas.set(slot: Int, element: Element<ItemCell>) {
+    slot(slot, element)
+}

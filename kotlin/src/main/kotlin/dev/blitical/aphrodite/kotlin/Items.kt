@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.kotlin
 
 import dev.blitical.aphrodite.element.Element
+import dev.blitical.aphrodite.hotbar.HotbarUse
 import dev.blitical.aphrodite.inventory.InventoryClick
 import dev.blitical.aphrodite.inventory.Item
 import dev.blitical.aphrodite.inventory.ItemCell
@@ -76,3 +77,6 @@ public fun Element<ItemCell>.onClick(
     accepts: (InventoryClick) -> Boolean,
     action: (InventoryClick) -> Unit,
 ): Element<ItemCell> = with(Item.onClick(accepts, action))
+
+/** This element, running `action` when the player uses its hotbar slot. The use stops here. */
+public fun Element<ItemCell>.onUse(action: (HotbarUse) -> Unit): Element<ItemCell> = with(Item.onUse(action))

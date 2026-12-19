@@ -5,6 +5,7 @@ import dev.blitical.aphrodite.element.Element;
 import dev.blitical.aphrodite.element.Modifier;
 import dev.blitical.aphrodite.event.EventHandler;
 import dev.blitical.aphrodite.event.Propagation;
+import dev.blitical.aphrodite.hotbar.HotbarUse;
 import dev.blitical.aphrodite.layout.reveal.Reveal;
 import dev.blitical.aphrodite.reactive.MutableSignal;
 import dev.blitical.aphrodite.reactive.Resource;
@@ -116,6 +117,20 @@ public final class Item {
                 return Propagation.PASS;
             }
             action.accept(click);
+            return Propagation.CONSUME;
+        });
+    }
+
+    /// A modifier that runs `action` when the player **uses the hotbar slot** showing the element it wraps, in a
+    /// [dev.blitical.aphrodite.hotbar.HotbarScreen]. The use stops here.
+    ///
+    /// ```java
+    /// Item.of(compass).with(Item.onUse(use -> SERVERS.open(use.viewer())));
+    /// ```
+    public static @NotNull Modifier<ItemCell> onUse(@NotNull Consumer<? super HotbarUse> action) {
+        Objects.requireNonNull(action, "action");
+        return Modifier.on(HotbarUse.class, use -> {
+            action.accept(use);
             return Propagation.CONSUME;
         });
     }

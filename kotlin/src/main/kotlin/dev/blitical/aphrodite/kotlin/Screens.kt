@@ -1,5 +1,7 @@
 package dev.blitical.aphrodite.kotlin
 
+import dev.blitical.aphrodite.hotbar.HotbarCanvas
+import dev.blitical.aphrodite.hotbar.HotbarScreen
 import dev.blitical.aphrodite.inventory.InventoryCanvas
 import dev.blitical.aphrodite.inventory.InventoryScreen
 import dev.blitical.aphrodite.inventory.menu.MenuControls
@@ -77,3 +79,14 @@ public inline fun chest(
     options: ScreenOptionsScope.() -> Unit = {},
     noinline setup: @AphroditeDsl InventoryCanvas.() -> Unit,
 ): InventoryScreen = screen(MenuKind.chest(rows), title, options, setup)
+
+/**
+ * A screen drawn on the player's hotbar. Needs PacketEvents.
+ *
+ * ```kotlin
+ * val lobby = hotbar {
+ *     this[0] = item(Material.COMPASS) { name(text("Servers")) }.onUse { servers.open(it.viewer()) }
+ * }
+ * ```
+ */
+public fun hotbar(setup: @AphroditeDsl HotbarCanvas.() -> Unit): HotbarScreen = HotbarScreen.of(setup)
