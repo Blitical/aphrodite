@@ -17,10 +17,11 @@ Versions: project/platform in `gradle.properties`, dependencies and plugins in `
 ./gradlew build                        # build everything; plugin jars land in */build/libs
 ./gradlew test                         # JUnit tests (src/test/java in each module)
 ./gradlew :testkit:runServer           # Paper test server with Aphrodite and the TestKit
+./gradlew :testkit:runFolia            # the same on Folia, in testkit/run-folia
 ./gradlew publishToMavenLocal          # publish api, core and the Kotlin modules to ~/.m2
 ```
 
-IntelliJ run configurations for building and the test server are in `.run/`.
+IntelliJ run configurations for building and both test servers are in `.run/`.
 
 ## Using Aphrodite from another plugin
 
@@ -57,7 +58,7 @@ Either way, access it with `AphroditeProvider.get()` or Bukkit's `ServicesManage
 
 - **Unit tests:** JUnit, in each module's `src/test/java`. Keep GUI logic (layout, pagination, state, click routing)
   free of Bukkit types so it can be tested without a server.
-- **In-game:** start the test server, run `op <name>` in its console once, then use `/testkit` to list the scenarios
+- **In-game:** start the test server (or the Folia one), run `op <name>` in its console once, then use `/testkit` to list the scenarios
   or `/testkit <id>` to run one.
 
 Add your own scenarios to `testkit/src/main/java/dev/blitical/aphrodite/testkit/local/` (gitignored, so they stay

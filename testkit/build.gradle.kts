@@ -25,6 +25,10 @@ dependencies {
     serverPlugins(project(":plugin"))
 }
 
+runPaper.folia.registerTask {
+    runDirectory = layout.projectDirectory.dir("run-folia")
+}
+
 tasks.withType<RunServer>().configureEach {
     minecraftVersion(targetMinecraftVersion.get())
     javaLauncher = javaToolchains.launcherFor(java.toolchain)

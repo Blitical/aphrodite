@@ -4,3 +4,4 @@
 
 # Test server: downloaded Paper, worlds, logs, configs, ops and player data
 /run/
+/run-folia/
