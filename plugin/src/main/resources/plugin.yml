@@ -9,3 +9,6 @@ permissions:
   aphrodite.bypass.lock:
     description: Lets players close Aphrodite screens that are locked
     default: false
+  aphrodite.info:
+    description: Shows Aphrodite's version, load time and server status in /aphrodite
+    default: op

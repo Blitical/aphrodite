@@ -11,9 +11,8 @@ import dev.blitical.aphrodite.core.inventory.PaperScreens;
 import dev.blitical.aphrodite.core.packet.PacketFeatures;
 import dev.blitical.aphrodite.core.platform.BootBanner;
 import dev.blitical.aphrodite.core.platform.PacketEventsProbe;
+import dev.blitical.aphrodite.core.platform.PacketEventsState;
 import dev.blitical.aphrodite.core.reactive.paper.PaperReactive;
-import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.inventory.InventoryEvent;
 import org.bukkit.permissions.Permission;
@@ -22,6 +21,9 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.ServicePriority;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// Starts and stops Aphrodite **inside your own plugin** (the shaded setup).
 ///
@@ -38,11 +40,12 @@ public final class AphroditeRuntime implements AutoCloseable {
     private final @NotNull PaperDialogs dialogs;
     private final @NotNull EventHub events;
     private final @NotNull PacketFeatures packets;
+    private final long loadMillis;
     private final @NotNull AtomicBoolean closed = new AtomicBoolean();
 
     private AphroditeRuntime(@NotNull Aphrodite aphrodite, @NotNull PaperReactive reactive,
-            @NotNull PaperScreens screens, @NotNull PaperHotbars hotbars, @NotNull PaperDialogs dialogs,
-            @NotNull EventHub events, @NotNull PacketFeatures packets) {
+                             @NotNull PaperScreens screens, @NotNull PaperHotbars hotbars, @NotNull PaperDialogs dialogs,
+                             @NotNull EventHub events, @NotNull PacketFeatures packets, long loadMillis) {
         this.aphrodite = Objects.requireNonNull(aphrodite, "aphrodite");
         this.reactive = Objects.requireNonNull(reactive, "reactive");
         this.screens = Objects.requireNonNull(screens, "screens");
@@ -50,6 +53,7 @@ public final class AphroditeRuntime implements AutoCloseable {
         this.dialogs = Objects.requireNonNull(dialogs, "dialogs");
         this.events = Objects.requireNonNull(events, "events");
         this.packets = Objects.requireNonNull(packets, "packets");
+        this.loadMillis = loadMillis;
     }
 
     public static @NotNull AphroditeRuntime start(@NotNull Plugin host) {
@@ -70,7 +74,7 @@ public final class AphroditeRuntime implements AutoCloseable {
             }
         });
         Aphrodite aphrodite = new AphroditeCore(AphroditeBuildConstants.VERSION, host, reactive, events, screens,
-                hotbars, dialogs, packets);
+            hotbars, dialogs, packets);
 
         AphroditeProvider.register(aphrodite);
         host.getServer().getServicesManager().register(Aphrodite.class, aphrodite, host, ServicePriority.Normal);
@@ -78,20 +82,31 @@ public final class AphroditeRuntime implements AutoCloseable {
         host.getServer().getPluginManager().registerEvents(hotbars.listener(), host);
         host.getServer().getPluginManager().registerEvents(dialogs.listener(), host);
         registerPermissions(host.getServer().getPluginManager());
-        BootBanner.print(host, (System.nanoTime() - started) / 1_000_000, packetEvents.state());
-        return new AphroditeRuntime(aphrodite, reactive, screens, hotbars, dialogs, events, packets);
+        long loadMillis = (System.nanoTime() - started) / 1_000_000;
+        BootBanner.print(host, loadMillis, packetEvents.state());
+        return new AphroditeRuntime(aphrodite, reactive, screens, hotbars, dialogs, events, packets, loadMillis);
     }
 
     /// Declares Aphrodite's permissions **as off for everyone, operators included**, unless a plugin declared them.
     private static void registerPermissions(@NotNull PluginManager plugins) {
         if (plugins.getPermission(CloseLock.BYPASS_PERMISSION) == null) {
             plugins.addPermission(new Permission(CloseLock.BYPASS_PERMISSION,
-                    "Lets players close Aphrodite screens that are locked", PermissionDefault.FALSE));
+                "Lets players close Aphrodite screens that are locked", PermissionDefault.FALSE));
         }
     }
 
     public @NotNull Aphrodite aphrodite() {
         return aphrodite;
+    }
+
+    /// How long [#start(Plugin)] took, in milliseconds.
+    public long loadMillis() {
+        return loadMillis;
+    }
+
+    /// What Aphrodite finds out about PacketEvents **right now**, which may differ from what it found at startup.
+    public @NotNull PacketEventsState packetEvents() {
+        return packets.probe().state();
     }
 
     @Override

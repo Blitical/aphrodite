@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.plugin;
 
 import dev.blitical.aphrodite.core.AphroditeRuntime;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.Nullable;
 
@@ -10,7 +11,10 @@ public final class AphroditePlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        runtime = AphroditeRuntime.start(this);
+        AphroditeRuntime started = AphroditeRuntime.start(this);
+        runtime = started;
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar()
+                .register(AphroditeCommand.create(this, started), AphroditeCommand.DESCRIPTION));
     }
 
     @Override
