@@ -18,7 +18,9 @@ import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import dev.blitical.aphrodite.reactive.time.Flash;
 import dev.blitical.aphrodite.reactive.time.FlashPattern;
+import dev.blitical.aphrodite.reactive.time.Scheduled;
 import dev.blitical.aphrodite.reactive.time.Timer;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -181,6 +183,76 @@ public final class ReactiveScope extends Owned implements Scope {
         FlashSignal<T> flash = new FlashSignal<>(domain, pattern);
         own(flash);
         return flash;
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality) {
+        Objects.requireNonNull(evaluator, "evaluator");
+        Objects.requireNonNull(equality, "equality");
+        ensureOpen();
+        return createScheduled(evaluator, equality, () -> {
+            Clock found = find(CLOCK);
+            return found != null ? found : Clock.systemUTC();
+        });
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality, @NotNull Clock clock) {
+        Objects.requireNonNull(evaluator, "evaluator");
+        Objects.requireNonNull(equality, "equality");
+        Objects.requireNonNull(clock, "clock");
+        ensureOpen();
+        return createScheduled(evaluator, equality, () -> clock);
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> poll(long ticks, @NotNull Supplier<? extends T> sampler) {
+        requirePositiveTicks(ticks);
+        Objects.requireNonNull(sampler, "sampler");
+        ensureOpen();
+        return createPoll(ticks, sampler, null);
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> poll(long ticks, @NotNull Supplier<? extends T> sampler,
+            @NotNull BiPredicate<? super T, ? super T> equality) {
+        requirePositiveTicks(ticks);
+        Objects.requireNonNull(sampler, "sampler");
+        Objects.requireNonNull(equality, "equality");
+        ensureOpen();
+        return createPoll(ticks, sampler, equality);
+    }
+
+    private <T> @NotNull Signal<T> createScheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality, @NotNull Supplier<Clock> clockSupplier) {
+        ScheduledSignal<T> signal = new ScheduledSignal<>(domain, evaluator, equality, clockSupplier);
+        if (domain.isOwnerThread()) {
+            attach(signal);
+            signal.prime();
+        } else {
+            domain.execute(() -> {
+                attach(signal);
+                signal.prime();
+            });
+        }
+        return signal;
+    }
+
+    private <T> @NotNull Signal<T> createPoll(long ticks, @NotNull Supplier<? extends T> sampler,
+            @Nullable BiPredicate<? super T, ? super T> customEquality) {
+        PollSignal<T> signal = new PollSignal<>(domain, ticks, sampler, customEquality);
+        if (domain.isOwnerThread()) {
+            attach(signal);
+            signal.start();
+        } else {
+            domain.execute(() -> {
+                attach(signal);
+                signal.start();
+            });
+        }
+        return signal;
     }
 
     @Override

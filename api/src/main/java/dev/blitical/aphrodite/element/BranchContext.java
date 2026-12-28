@@ -12,7 +12,9 @@ import dev.blitical.aphrodite.reactive.Scope;
 import dev.blitical.aphrodite.reactive.Signal;
 import dev.blitical.aphrodite.reactive.time.Flash;
 import dev.blitical.aphrodite.reactive.time.FlashPattern;
+import dev.blitical.aphrodite.reactive.time.Scheduled;
 import dev.blitical.aphrodite.reactive.time.Timer;
+import java.time.Clock;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiPredicate;
@@ -131,6 +133,29 @@ final class BranchContext implements RenderContext {
     @Override
     public <T> @NotNull Flash<T> flash(@NotNull FlashPattern pattern) {
         return scope.flash(pattern);
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality) {
+        return scope.scheduled(evaluator, equality);
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality, @NotNull Clock clock) {
+        return scope.scheduled(evaluator, equality, clock);
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> poll(long ticks, @NotNull Supplier<? extends T> sampler) {
+        return scope.poll(ticks, sampler);
+    }
+
+    @Override
+    public <T> @NotNull Signal<T> poll(long ticks, @NotNull Supplier<? extends T> sampler,
+            @NotNull BiPredicate<? super T, ? super T> equality) {
+        return scope.poll(ticks, sampler, equality);
     }
 
     @Override

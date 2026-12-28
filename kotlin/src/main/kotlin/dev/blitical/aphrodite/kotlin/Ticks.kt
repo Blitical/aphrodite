@@ -1,6 +1,7 @@
 package dev.blitical.aphrodite.kotlin
 
 import dev.blitical.aphrodite.reactive.Scope
+import dev.blitical.aphrodite.reactive.Signal
 import dev.blitical.aphrodite.reactive.time.Timer
 
 /**
@@ -44,3 +45,14 @@ public fun Scope.after(delay: Ticks, task: () -> Unit): Timer = timeout(delay.co
 
 /** Runs `task` every `period` until this scope closes, or the returned timer is closed. */
 public fun Scope.every(period: Ticks, task: () -> Unit): Timer = interval(period.count, task)
+
+/** Polls `sampler` every `period`, updating only when its `toString()` changes. */
+public fun <T : Any> Scope.poll(period: Ticks, sampler: () -> T): Signal<T> =
+    poll(period.count, sampler)
+
+/** Like [poll], with a custom equality check. */
+public fun <T : Any> Scope.poll(
+    period: Ticks,
+    equality: (T, T) -> Boolean,
+    sampler: () -> T,
+): Signal<T> = poll(period.count, sampler, equality)

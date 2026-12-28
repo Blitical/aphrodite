@@ -2,7 +2,13 @@ package dev.blitical.aphrodite.reactive;
 
 import dev.blitical.aphrodite.reactive.time.Flash;
 import dev.blitical.aphrodite.reactive.time.FlashPattern;
+import dev.blitical.aphrodite.reactive.time.RelativeTimeFormat;
+import dev.blitical.aphrodite.reactive.time.RelativeTimeResolver;
+import dev.blitical.aphrodite.reactive.time.Scheduled;
 import dev.blitical.aphrodite.reactive.time.Timer;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
@@ -21,6 +27,13 @@ import org.jetbrains.annotations.Nullable;
 /// - **Catching exceptions inside a computed or effect?** Rethrow anything you don't handle yourself. Aphrodite uses
 ///   an internal exception to pause code that is waiting for a value from another domain.
 public interface Scope extends AutoCloseable {
+
+    /// Context key for the [Clock] used by time-based signals such as [#scheduled(Supplier)] and
+    /// [#relativeTime(Instant)] when no explicit clock is passed.
+    ///
+    /// Provide a custom clock on this scope or a parent scope with `#provide(CLOCK, myClock)` **before** creating
+    /// time-based signals (for example in tests). When not provided, [Clock#systemUTC()] is used.
+    @NotNull ContextKey<Clock> CLOCK = ContextKey.of("aphrodite:clock", Clock.class);
 
     /// A new [MutableSignal] that starts at `initial`.
     ///
@@ -139,6 +152,96 @@ public interface Scope extends AutoCloseable {
     ///
     /// Its timers stop when this scope closes.
     <T> @NotNull Flash<T> flash(@NotNull FlashPattern pattern);
+
+    /// A signal that **re-evaluates itself on a schedule** decided by each run's [Scheduled] result.
+    ///
+    /// - Any signals read inside `evaluator` are tracked: when one changes, the signal immediately re-evaluates and
+    ///   reschedules its next wake-up.
+    /// - Returning [Scheduled#terminal(Object)] stops scheduling further timers until a tracked dependency changes.
+    /// - Uses `Objects::equals` to suppress downstream updates when the value hasn't changed, and the scope's [#CLOCK]
+    ///   context (defaulting to [Clock#systemUTC()]) to keep deadlines accurate under TPS lag.
+    default <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator) {
+        return scheduled(evaluator, Objects::equals);
+    }
+
+    /// Like [#scheduled(Supplier)], but **you decide what counts as equal**.
+    <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality);
+
+    /// Like [#scheduled(Supplier, BiPredicate)], using an explicit `clock` for deadline tracking instead of the
+    /// scope's [#CLOCK] context.
+    <T> @NotNull Signal<T> scheduled(@NotNull Supplier<? extends Scheduled<? extends T>> evaluator,
+            @NotNull BiPredicate<? super T, ? super T> equality, @NotNull Clock clock);
+
+    /// A signal that **polls `sampler` every `ticks` ticks** and updates only when its string representation changes.
+    ///
+    /// - Samples immediately on the owning thread, then every `ticks` ticks until this scope closes.
+    /// - Snapshots `toString()` on each sample and compares against the previous snapshot with `Objects::equals`, so
+    ///   distinct objects that render identically do not trigger redundant UI updates, while in-place mutations that
+    ///   change `toString()` are still detected. Use [#poll(long, Supplier, BiPredicate)] for custom equality.
+    /// - `sampler` runs untracked so reading a signal inside it does not cause off-cadence sampling.
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    <T> @NotNull Signal<T> poll(long ticks, @NotNull Supplier<? extends T> sampler);
+
+    /// Like [#poll(long, Supplier)], but **you decide what counts as equal**.
+    ///
+    /// @throws IllegalArgumentException if `ticks` is less than 1
+    <T> @NotNull Signal<T> poll(long ticks, @NotNull Supplier<? extends T> sampler,
+            @NotNull BiPredicate<? super T, ? super T> equality);
+
+    /// A signal showing how far `target` is from now (e.g. `"1 second ago"` or `"in 5 seconds"`), updating adaptively
+    /// as the display boundary changes.
+    ///
+    /// Uses [RelativeTimeFormat#longEnglish()] and the scope's [#CLOCK] context (defaulting to [Clock#systemUTC()]).
+    /// Provide [#CLOCK] on this scope or a parent before calling this method.
+    default @NotNull Signal<String> relativeTime(@NotNull Instant target) {
+        return relativeTime(Signal.constant(Objects.requireNonNull(target, "target")),
+                RelativeTimeFormat.longEnglish());
+    }
+
+    /// Like [#relativeTime(Instant)], for a **reactive** target timestamp. Changing `target` immediately updates the
+    /// formatted text and reschedules the next wake-up.
+    default @NotNull Signal<String> relativeTime(@NotNull Signal<Instant> target) {
+        return relativeTime(target, RelativeTimeFormat.longEnglish());
+    }
+
+    /// Like [#relativeTime(Instant)], customized with `resolver` (such as a [RelativeTimeFormat] or custom
+    /// [RelativeTimeResolver]).
+    default <T> @NotNull Signal<T> relativeTime(@NotNull Instant target,
+            @NotNull RelativeTimeResolver<T> resolver) {
+        return relativeTime(Signal.constant(Objects.requireNonNull(target, "target")), resolver);
+    }
+
+    /// Like [#relativeTime(Instant, RelativeTimeResolver)], using an explicit `clock` instead of the scope's [#CLOCK]
+    /// context.
+    default <T> @NotNull Signal<T> relativeTime(@NotNull Instant target,
+            @NotNull RelativeTimeResolver<T> resolver, @NotNull Clock clock) {
+        return relativeTime(Signal.constant(Objects.requireNonNull(target, "target")), resolver, clock);
+    }
+
+    /// A reactive relative-time signal driven by `target` and `resolver`, using the scope's [#CLOCK] context
+    /// (defaulting to [Clock#systemUTC()]).
+    default <T> @NotNull Signal<T> relativeTime(@NotNull Signal<Instant> target,
+            @NotNull RelativeTimeResolver<T> resolver) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(resolver, "resolver");
+        return scheduled(() -> {
+            Clock found = find(CLOCK);
+            Clock activeClock = found != null ? found : Clock.systemUTC();
+            return resolver.resolve(activeClock.instant(), target.get());
+        });
+    }
+
+    /// Like [#relativeTime(Signal, RelativeTimeResolver)], using an explicit `clock` instead of the scope's [#CLOCK]
+    /// context.
+    default <T> @NotNull Signal<T> relativeTime(@NotNull Signal<Instant> target,
+            @NotNull RelativeTimeResolver<T> resolver, @NotNull Clock clock) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(resolver, "resolver");
+        Objects.requireNonNull(clock, "clock");
+        return scheduled(() -> resolver.resolve(clock.instant(), target.get()), Objects::equals, clock);
+    }
 
     /// Runs `action` right away **without subscribing** the running computed or effect to what it reads.
     ///
